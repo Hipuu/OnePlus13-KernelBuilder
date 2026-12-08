@@ -375,6 +375,40 @@ The published repository is deliberately just the pipeline: `.github/**`, `confi
 
 ## Known issues
 
+### DDK builds blocked: Codelinaro archive downloads return 403
+
+As of 2026-12-08, `git.codelinaro.org` serves its archive endpoint with **403
+Forbidden**:
+
+```
+https://git.codelinaro.org/clo/la/kernel/prebuilts/build-tools/-/archive/<sha>.tar.gz   -> 403
+https://git.codelinaro.org/clo/la/kernelplatform/external/zlib/-/archive/<sha>.tar.gz   -> 403
+https://git.codelinaro.org/clo/la                                                       -> 200
+```
+
+The site root is healthy, so this is a restriction on archive downloads rather
+than a full outage. The manifest sync pulls every `clo-la` project this way, so
+any variant with `ddk=true` fails during **Sync Kernel Source**, before it
+compiles anything:
+
+```
+[ERROR] Command failed for kernel_platform/prebuilts/build-tools: curl -fsSL ... (exit 22)
+::error::One or more projects failed to sync!
+```
+
+CI run [`48001755220`](https://github.com/Hipuu/OnePlus13-KernelBuilder/actions/runs/48001755220)
+failed exactly this way. It is **not** caused by a repository change: the last
+DDK build to succeed was 2026-11-25 (`45628886338`), using the same manifests.
+
+Workarounds, in order of preference:
+
+1. Re-run later — the restriction may be temporary.
+2. Build with `ddk=false`. That path uses only GitHub-hosted sources, avoids
+   Codelinaro entirely, and still produces the AnyKernel3 ZIP and modules pack.
+3. Mirror the `clo-la` archives to a GitHub release and point the sync at it.
+   `.github/actions/kernel-source-sync` already supports a release-backed cache
+   for toolchains, so the same mechanism extends to these repositories.
+
 ### SUSFS v2.3.0/v2.4.0 are KSU-only — KSUN stays on v2.2.0
 
 SUSFS v2.4.0's KernelSU half does **not** fit KernelSU-Next, despite
