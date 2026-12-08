@@ -129,6 +129,7 @@ runs:
         rust_build="$OP_RUST_BUILD"
         lto="$OP_LTO"
         uname="$OP_UNAME"
+        hide_ksu_symbols="${OP_HIDE_KSU_SYMBOLS:-false}"
         unicode="$OP_UNICODE"
         c_compiler="$OP_C_COMPILER"
         rust_compiler="$OP_RUST_COMPILER"
@@ -265,6 +266,12 @@ runs:
           errors+=("Input 'unicode' cannot be empty")
         elif [[ "$unicode" != "true" && "$unicode" != "false" ]]; then
           errors+=("Input 'unicode' contains invalid characters. Allowed: 'true' or 'false'. Got: '$unicode'")
+        fi
+
+        if [[ -z "$hide_ksu_symbols" ]]; then
+          errors+=("Input 'hide_ksu_symbols' cannot be empty")
+        elif [[ "$hide_ksu_symbols" != "true" && "$hide_ksu_symbols" != "false" ]]; then
+          errors+=("Input 'hide_ksu_symbols' must be 'true' or 'false'. Got: '$hide_ksu_symbols'")
         fi
 
         # OP_C_COMPILER currently has no checks!
@@ -1343,6 +1350,17 @@ runs:
         echo "✅ SUSFS patches applied"
 
         echo "Add SUSFS Configuration Settings"
+        # Symbol hiding is the one SUSFS option with an exclusivity constraint:
+        # YukiZygisk's config guard scans /proc/config.gz and aborts with -EBUSY
+        # on CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y, because hiding strips the
+        # KernelSU symbols it resolves to find the root manager. Plain
+        # CONFIG_KSU_SUSFS=y only produces a warning there, so it coexists.
+        if [ "$hide_ksu_symbols" = "true" ]; then
+          HIDE_SYMBOLS_VALUE="y"
+        else
+          HIDE_SYMBOLS_VALUE="n"
+        fi
+        echo "SUSFS symbol hiding: $HIDE_SYMBOLS_VALUE (YukiZygisk-compatible when 'n')"
         cat >> "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" <<EOF
         CONFIG_KSU_SUSFS=y
         CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y
@@ -1356,7 +1374,7 @@ runs:
         CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
         CONFIG_KSU_SUSFS_SPOOF_UNAME=y
         CONFIG_KSU_SUSFS_ENABLE_LOG=y
-        CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+        CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=$HIDE_SYMBOLS_VALUE
         CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
         CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
         CONFIG_KSU_SUSFS_SUS_MAP=y
@@ -3768,8 +3786,38 @@ runs:
         }
 
         [ "${{ inputs.ksu_type }}" = "none" ] || assert_config "CONFIG_KSU=y"
+        # YukiZygisk prerequisites. It is a userspace LKM, so nothing needs
+        # patching here, but its loader and config guard read these at runtime:
+        #   IKCONFIG_PROC   -> /proc/config.gz, the file the guard scans
+        #   ZLIB_INFLATE    -> zlib_inflate_blob/init, used to inflate it from
+        #                      the in-kernel config blob
+        #   MODULE_UNLOAD   -> the LKM must be removable to reinstall/update
+        #   KALLSYMS        -> symbol lookup for the KSU root manager
+        # All four are inherited from the base defconfig, not appended above, so
+        # assert them: a future base-tree change would otherwise break YukiZygisk
+        # silently at install time on the device instead of here in CI.
+        assert_config "CONFIG_IKCONFIG=y"
+        assert_config "CONFIG_IKCONFIG_PROC=y"
+        assert_config "CONFIG_ZLIB_INFLATE=y"
+        assert_config "CONFIG_MODULE_UNLOAD=y"
+        assert_config "CONFIG_KALLSYMS=y"
         if [ "$OP_SUSFS" = "true" ]; then
           assert_config "CONFIG_KSU_SUSFS=y"
+          # Pin the YukiZygisk-relevant half explicitly, in both directions.
+          # YukiZygisk is an LKM installed by the root manager, so the kernel
+          # needs no patch for it -- but its config guard reads the running
+          # /proc/config.gz and refuses to initialise when symbol hiding is on,
+          # since hiding removes the KernelSU symbols it resolves.
+          if [ "${OP_HIDE_KSU_SYMBOLS:-false}" = "true" ]; then
+            assert_config "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y"
+            echo "::warning::hide_ksu_symbols=true -- YukiZygisk will refuse to load on this build"
+          else
+            if grep -qx 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y' "$DOTCONFIG"; then
+              echo "::error::hide_ksu_symbols=false but the resolved .config still hides KSU/SUSFS symbols"
+              echo "::error::YukiZygisk aborts on that symbol; the defconfig append did not take"
+              FAILED=1
+            fi
+          fi
         fi
         if [ "$OP_BORE" = "true" ]; then
           assert_config "CONFIG_SCHED_BORE=y"
@@ -4097,6 +4145,32 @@ runs:
             echo "::error::CONFIG_RANDOM_DEFAULT_IMPL must be off when LRNG is enabled (random.c and LRNG would both provide the RNG interface)"
             exit 1
           fi
+        fi
+
+        # YukiZygisk prerequisites on the *resolved* config. YukiZygisk is an
+        # LKM installed by the root manager, so it needs no kernel patch -- but
+        # it will not load on a kernel that lacks these. They come from the base
+        # defconfig rather than from an append, so a base-tree change would
+        # otherwise only surface as an on-device install failure.
+        for sym in CONFIG_IKCONFIG=y CONFIG_IKCONFIG_PROC=y \
+                   CONFIG_ZLIB_INFLATE=y CONFIG_MODULE_UNLOAD=y CONFIG_KALLSYMS=y; do
+          if ! grep -qx "$sym" "$OUT/.config"; then
+            echo "::error::$sym missing from resolved .config (YukiZygisk cannot load without it)"
+            exit 1
+          fi
+        done
+        # And the one that must be OFF for YukiZygisk: its config guard aborts
+        # with -EBUSY when symbol hiding is enabled, because hiding removes the
+        # KernelSU symbols it resolves to locate the root manager.
+        if [ "${OP_HIDE_KSU_SYMBOLS:-false}" = "true" ]; then
+          if ! grep -qx 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y' "$OUT/.config"; then
+            echo "::error::hide_ksu_symbols=true but CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS did not take"
+            exit 1
+          fi
+          echo "::warning::hide_ksu_symbols=true -- YukiZygisk will refuse to load on this kernel"
+        elif grep -qx 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y' "$OUT/.config"; then
+          echo "::error::SUSFS symbol hiding is on but hide_ksu_symbols=false; YukiZygisk would refuse to load"
+          exit 1
         fi
 
         # LTO: assert the requested mode actually took. A mistyped symbol is

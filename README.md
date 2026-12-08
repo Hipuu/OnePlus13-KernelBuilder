@@ -118,6 +118,7 @@ A GitHub Actions CI/CD pipeline that builds a custom, feature-packed kernel for 
 | `battery_save` / `audit_off` | `false` | Opt-in power knobs. |
 | `bore` | `false` | Opt-in BORE scheduler patch — **6.6.118/6.6.142 only** (not "A16": 6.6.89 A16 also fails), see [BORE scheduler](#-bore-scheduler). |
 | `lrng` | `false` | Opt-in LRNG v60 RNG replacement — all seven variants, see [LRNG v60](#-lrng-v60). |
+| `hide_ksu_symbols` | `false` | `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS`. `true` hides KSU/SUSFS symbols from `/proc/kallsyms` (stronger concealment) but makes YukiZygisk refuse to load — see [YukiZygisk](#yukizygisk-needs-susfs-symbol-hiding-off-default). |
 | `kernel_uname` | `OP-WILD` | Release-string suffix. |
 | `clean_build` / `debug` | `false` | Force a full rebuild / emit debug artifacts. |
 | `release_type` | `none` | `none`, `prerelease`, or `release`. |
@@ -428,6 +429,54 @@ reasoning that the fix sets made those versions KSUN-capable. That was wrong
 `supercall/dispatch.c` 2/9 and four more). The guard is back, and the reject scan
 now also covers the KSUN tree.
 
+### YukiZygisk needs SUSFS symbol hiding **off** (default)
+
+YukiZygisk is a standalone kernel-level Zygisk implementation
+([`Rouyashiki/YukiZygisk`](https://github.com/Rouyashiki/YukiZygisk), v0.5.1).
+It is a **userspace LKM installed through the root manager** — this build needs
+no kernel patch for it, and none is applied. What matters is one config option.
+
+Its config guard (`shared/viola/kernel_config_guard.h`) inflates the running
+kernel's `/proc/config.gz` and scans it before doing anything else. On an exact
+match for:
+
+```
+CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+```
+
+it aborts with `-EBUSY` and prints a plain-text refusal. The reason is stated in
+upstream commit [`e639b92`](https://github.com/Rouyashiki/YukiZygisk/commit/e639b92bfd):
+symbol hiding strips KernelSU symbols from the kernel symbol table, and a
+standalone LKM resolves the root manager through those symbols. Plain
+`CONFIG_KSU_SUSFS=y` only produces a warning, so SUSFS itself is fine.
+
+Because that option is `default y` in the SUSFS Kconfig
+(`10_enable_susfs_for_ksu.patch`), **omitting the line does not disable it** —
+verified against the kernel's own `kconfig` parser:
+
+| `.config` content | Resolved value | YukiZygisk |
+|---|---|---|
+| line absent (Kconfig default) | `=y` | refuses to load |
+| `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=n` | not set | loads |
+| `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y` | `=y` | refuses to load |
+
+So the explicit `=n` is load-bearing, and the build now drives it from a
+`hide_ksu_symbols` dispatch input (default `false`) instead of a hardcoded line.
+Turning it on restores the stronger concealment at the cost of YukiZygisk, and
+the build says so in a `::warning::`.
+
+The other YukiZygisk prerequisites are inherited from the base defconfig rather
+than appended, so they are asserted explicitly instead of assumed:
+
+| Symbol | Why |
+|---|---|
+| `CONFIG_IKCONFIG=y`, `CONFIG_IKCONFIG_PROC=y` | the `/proc/config.gz` the guard scans |
+| `CONFIG_ZLIB_INFLATE=y` | inflates that blob inside the kernel |
+| `CONFIG_MODULE_UNLOAD=y` | the LKM must be removable for reinstall/update |
+| `CONFIG_KALLSYMS=y` | symbol resolution for the root manager |
+
+`CONFIG_MODULE_SIG_FORCE` is not set, so the unsigned LKM can be inserted.
+
 ### `CONFIG_KSU_SUSFS_ENABLE_LOG` is load-bearing
 
 SUSFS v2.4.0's `fs/susfs.c` defines `SUSFS_LOGI`/`SUSFS_LOGE` fallbacks in the
@@ -501,7 +550,7 @@ Kconfig probes `$(CC)` even when it is only building its own config tool.
 
 `.negative_test_ci.py` injects each regression the validator claims to catch
 into a throwaway copy of the tree and asserts the validator fails with the
-expected message, plus positive controls that the unmodified tree passes. Nine
+expected message, plus positive controls that the unmodified tree passes. Eleven
 cases run without a kernel tree; four more run when `KERNEL_TREE` is set. A
 check that cannot fail is worse than no check, so this is what keeps the
 validator honest.

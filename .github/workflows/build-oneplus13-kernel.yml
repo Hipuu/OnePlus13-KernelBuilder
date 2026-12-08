@@ -120,6 +120,11 @@ on:
         required: true
         type: boolean
         default: false
+      hide_ksu_symbols:
+        description: 'Hide KernelSU/SUSFS symbols from /proc/kallsyms (CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS). Stronger root concealment, but it makes YukiZygisk hard-refuse to load: its config guard aborts with -EBUSY on this exact symbol. Leave false to keep YukiZygisk usable'
+        required: true
+        type: boolean
+        default: false
       kernel_uname:
         description: Kernel uname suffix
         required: true
@@ -371,6 +376,7 @@ jobs:
           WIRELESS_MODULES: ${{ inputs.wireless_modules }}
           DDK: ${{ inputs.ddk }}
           DDK_INJECTION: ${{ inputs.ddk_injection }}
+          HIDE_KSU_SYMBOLS: ${{ inputs.hide_ksu_symbols }}
         run: |
           set -euo pipefail
           if [ "$COMPILER_MODE" = manifest ]; then
@@ -407,10 +413,11 @@ jobs:
             --argjson wireless_modules "$WIRELESS_MODULES" \
             --argjson ddk "$ddk" \
             --argjson ddk_injection "$ddk_injection" \
+            --argjson hide_ksu_symbols "$HIDE_KSU_SYMBOLS" \
             --arg lto "$LTO_MODE" \
             --arg zyc "$zyc_compiler" \
             --arg uname "$KERNEL_UNAME" \
-            '.susfs = $susfs | .opt = $opt | .battery_save = $battery_save | .audit_off = $audit_off | .bore = $bore | .lrng = $lrng | .nethunter = $nethunter | .wireless_modules = $wireless_modules | .ddk = $ddk | .ddk_injection = $ddk_injection | .lto = $lto | .zyc_compiler = $zyc | .uname = $uname' \
+            '.susfs = $susfs | .opt = $opt | .battery_save = $battery_save | .audit_off = $audit_off | .bore = $bore | .lrng = $lrng | .nethunter = $nethunter | .wireless_modules = $wireless_modules | .ddk = $ddk | .ddk_injection = $ddk_injection | .hide_ksu_symbols = $hide_ksu_symbols | .lto = $lto | .zyc_compiler = $zyc | .uname = $uname' \
             "${{ matrix.config }}")
           echo "config_json=$config_json" >> "$GITHUB_OUTPUT"
           jq . <<< "$config_json"
