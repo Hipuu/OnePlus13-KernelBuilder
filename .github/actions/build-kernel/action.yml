@@ -137,6 +137,8 @@ runs:
         bindgen="$OP_BINDGEN"
         ds="$OP_DS"
         ntsync="$OP_NTSYNC"
+        sdp900ma="${OP_SDP900MA:-false}"
+        mlgo="${OP_MLGO:-false}"
         blacklist_modules="$OP_BLACKLIST_MODULES"
         optimize='${{ inputs.optimize_level }}'
 
@@ -294,6 +296,18 @@ runs:
           errors+=("Input 'ntsync' cannot be empty")
         elif [[ "$ntsync" != "true" && "$ntsync" != "false" ]]; then
           errors+=("Input 'ntsync' contains invalid characters. Allowed: 'true' or 'false'. Got: '$ntsync'")
+        fi
+
+        if [[ -z "$sdp900ma" ]]; then
+          errors+=("Input 'sdp900ma' cannot be empty")
+        elif [[ "$sdp900ma" != "true" && "$sdp900ma" != "false" ]]; then
+          errors+=("Input 'sdp900ma' contains invalid characters. Allowed: 'true' or 'false'. Got: '$sdp900ma'")
+        fi
+
+        if [[ -z "$mlgo" ]]; then
+          errors+=("Input 'mlgo' cannot be empty")
+        elif [[ "$mlgo" != "true" && "$mlgo" != "false" ]]; then
+          errors+=("Input 'mlgo' contains invalid characters. Allowed: 'true' or 'false'. Got: '$mlgo'")
         fi
 
         case "$optimize" in
@@ -1347,6 +1361,26 @@ runs:
         # apply-susfs-main-patch.sh adds the missing context, dry-runs the
         # patch, applies it, and cleans up any temporary context.
         "$GITHUB_ACTION_PATH/files/apply-susfs-main-patch.sh" "${{ env.ANDROID_VER }}" "${{ env.KERNEL_VER }}" "${{ env.SUSFS_KERNEL_BRANCH }}"
+
+        # hide_adb_jdwp_sockets.patch (kernel_patches/common, mirrors upstream
+        # WildKernels PR #306): hides /dev/socket/adbd and the @jdwp-control
+        # abstract socket from app UIDs so ADB/JDWP probes return ENOENT/EACCES
+        # while adbd itself keeps working. The patch is self-contained (it
+        # defines SUSFS_FILLDIR_SKIP in its own susfs_def.h hunk) but it CALLS
+        # susfs_is_current_app_uid(), which only exists in the v2.4.0-era
+        # susfs_def.h (verified: present at the KSU pin f98f0822, absent from
+        # the v2.2.0 KSUN pin be7b7ef4). Gate on the helper, not the SUSFS
+        # version string, so a future KSUN bump that ships the helper flips on.
+        if grep -q 'susfs_is_current_app_uid' "$COMMON_KERNEL_FOLDER/include/linux/susfs_def.h"; then
+          echo "Applying hide_adb_jdwp_sockets.patch (susfs_def.h provides susfs_is_current_app_uid)"
+          if ! patch -p1 --forward --batch < "$KERNEL_PATCHES_FOLDER/common/hide_adb_jdwp_sockets.patch"; then
+            echo "::error::hide_adb_jdwp_sockets.patch failed to apply; SUSFS hiding of ADB/JDWP sockets not active"
+            exit 1
+          fi
+        else
+          echo "Skipping hide_adb_jdwp_sockets.patch (susfs_is_current_app_uid not in this SUSFS patch set)"
+        fi
+
         echo "✅ SUSFS patches applied"
 
         echo "Add SUSFS Configuration Settings"
@@ -1380,6 +1414,17 @@ runs:
         CONFIG_KSU_SUSFS_SUS_MAP=y
         CONFIG_KSU_SUSFS_SUS_SU=n
         EOF
+        # PRIORITY_UID_FILTER's Kconfig entry and its syscall hooks arrive with
+        # the KSU-era SUSFS patch set (verified: present in 10_enable_susfs_for_ksu.patch
+        # at the v2.4.0 KSU pin f98f0822, absent from the v2.2.0 KSUN pin be7b7ef4).
+        # Write the line only when the patched tree actually declares the symbol;
+        # an unconditional write is silently dropped by olddefconfig on KSUN.
+        if grep -q 'config KSU_SUSFS_PRIORITY_UID_FILTER' "$COMMON_KERNEL_FOLDER/kernel/Kconfig"; then
+          echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y" >> "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
+          echo "SUSFS priority UID filter: enabled (Kconfig entry found)"
+        else
+          echo "SUSFS priority UID filter: skipped (Kconfig entry not in this SUSFS patch set)"
+        fi
 
         echo "::endgroup::"
 
@@ -1766,6 +1811,33 @@ runs:
         echo "CCACHE_EXTRAFILES=$copied_modules" >> "$GITHUB_ENV"
 
         echo "✅ Other patches applied"
+        echo "::endgroup::"
+
+    - name: Add Faster SDP Charging support
+      if: ${{ env.OP_SDP900MA == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Add Faster SDP Charging support"
+        cd "$COMMON_KERNEL_FOLDER"
+        # kernel_patches/oneplus/0001-misc-oplus-sdp-900ma.patch (mirrors
+        # upstream WildKernels PR #312): new drivers/misc/oplus_sdp_900ma.c
+        # driver + Kconfig/Makefile wiring. It raises SDP USB input current
+        # from 500 mA to 900 mA two ways: the classic qcom,input_current_usb_ma
+        # path (oplus_chg.ko) and by rewriting the DT power-table SDP slot
+        # 2500 -> 4500 mW (= 900 mA at 5 V) for the newer oplus_chg_v2.ko
+        # framework. Kconfig default y, depends on OF; boot-time disable via
+        # oplus_sdp_900ma=0 if ever needed.
+        if [ ! -f "$KERNEL_PATCHES_FOLDER/oneplus/0001-misc-oplus-sdp-900ma.patch" ]; then
+          echo "::error::sdp900ma=true but kernel_patches is missing oneplus/0001-misc-oplus-sdp-900ma.patch"
+          exit 1
+        fi
+        if ! patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/oneplus/0001-misc-oplus-sdp-900ma.patch"; then
+          echo "::error::0001-misc-oplus-sdp-900ma.patch failed to apply to $OP_MODEL"
+          exit 1
+        fi
+        echo "CONFIG_OPLUS_SDP_900MA=y" >> ./arch/arm64/configs/gki_defconfig
+        echo "✅ Faster SDP Charging support patch applied"
         echo "::endgroup::"
 
     - name: Apply Optimisation Patches
@@ -3985,7 +4057,7 @@ runs:
         MPMAP="-fmacro-prefix-map=${WORKSPACE}=."
         FPMAP="-ffile-prefix-map=${WORKSPACE}=."
 
-        export KCFLAGS="${KCFLAGS:-} $MAP $MPMAP $FPMAP -no-canonical-prefixes -fdiagnostics-color=never -Qunused-arguments -Wno-unused-command-line-argument -D__ANDROID_COMMON_KERNEL__"
+        export KCFLAGS="${MLGO_KCFLAGS:-} ${KCFLAGS:-} $MAP $MPMAP $FPMAP -no-canonical-prefixes -fdiagnostics-color=never -Qunused-arguments -Wno-unused-command-line-argument -D__ANDROID_COMMON_KERNEL__"
         export KCPPFLAGS="${KCPPFLAGS:-} $MAP $MPMAP $FPMAP"
 
         export LLVM=1 LLVM_IAS=1
@@ -3998,6 +4070,23 @@ runs:
         set +u
         source "$KERNEL_PLATFORM_FOLDER/build/kernel/_setup_env.sh" 2>/dev/null || true
         set -u
+
+        # mlgo (MGLO): ask Clang to use its pre-trained ML model for register
+        # allocation instead of the default heuristic. Compile-time only; no
+        # source or config change. Only takes effect when the toolchain embeds
+        # the advisor models, so probe the flag the way upstream does and skip
+        # with a warning when the compiler rejects it (mirrors upstream
+        # OnePlus_KernelSU_SUSFS add_kcflag behaviour).
+        if [ "${OP_MLGO:-false}" = "true" ]; then
+          MLGO_FLAG="-mllvm -regalloc-enable-advisor=release"
+          if printf 'int g(int a){return a+1;} int f(int a){return g(a)*2;}\n' \
+              | "$CLANG_BIN_PATH/clang" --target=aarch64-linux-gnu -O2 $MLGO_FLAG -x c - -c -o /dev/null 2>/dev/null; then
+            MLGO_KCFLAGS="$MLGO_FLAG"
+            echo "mlgo: regalloc advisor enabled (clang accepted the flag)"
+          else
+            echo "::warning::mlgo=true but this Clang rejects -regalloc-enable-advisor=release; skipping"
+          fi
+        fi
 
         # ld-wrapper is only needed for thin LTO to spread work across cores
         # and to persist the backend cache across runs. nproc/2 keeps the
@@ -4805,6 +4894,8 @@ runs:
           echo "Unicode Fix: ${{ env.OP_UNICODE }}"
           echo "NTSync: ${{ env.OP_NTSYNC }}"
           echo "Droidspaces: ${{ env.OP_DS }}"
+          echo "Faster SDP Charging (900mA): ${{ env.OP_SDP900MA }}"
+          echo "MLGO regalloc advisor: ${{ env.OP_MLGO }}"
           echo ""
           echo "Image SHA256: ${{ steps.collect_stats.outputs.image_sha256 }}"
           echo "AnyKernel3 ZIP SHA256: ${{ steps.create_zip.outputs.zip_sha256 }}"
@@ -4872,6 +4963,8 @@ runs:
           echo "| **Unicode Fix** | ${{ env.OP_UNICODE }} |"
           echo "| **NTSync** | ${{ env.OP_NTSYNC }} |"
           echo "| **Droidspaces** | ${{ env.OP_DS }} |"
+          echo "| **Faster SDP Charging (900mA)** | ${{ env.OP_SDP900MA }} |"
+          echo "| **MLGO regalloc advisor** | ${{ env.OP_MLGO }} |"
 
           echo ""
           echo "### 📊 Build Metrics"

@@ -39,7 +39,8 @@ A GitHub Actions CI/CD pipeline that builds a custom, feature-packed kernel for 
 > ## Features
 >
 > - 🔐 **Root** — KernelSU-Next (default) or KernelSU, resolved to a concrete commit SHA before building.
-> - 🥷 **SUSFS** — root hiding (path/mount/kstat spoofing), optional, default on.
+> - 🥷 **SUSFS** — root hiding (path/mount/kstat spoofing), optional, default on. Includes ADB/JDWP socket hiding (`/dev/socket/adbd` + `@jdwp-control` become invisible to apps) on the v2.4.0 patch set, mirroring upstream PR #306.
+> - 🔌 **Faster SDP charging** — 900 mA instead of 500 mA on USB data ports (plugging into a PC no longer trickle-charges). On by default; toggle with `sdp900ma`.
 > - 🛡️ **BBG (Baseband Guard)** — LSM-based protection for critical device partitions.
 > - 🐉 **NetHunter** — inline configs (Bluetooth, SDR/AirSpy/HackRF, CAN, USB-serial) **plus** external Wi-Fi drivers (`ath9k_htc`/AR9271, `ath10k_usb`, `carl9170`, `rtl8187`, `rtl8xxxu`, `rtw88`, `rt2x00`, `zd1211rw`, `p54`, `mt76`) as loadable modules.
 > - 📡 **Monitor-mode injection** — the internal Qualcomm radio can transmit arbitrary 802.11 management frames. See [below](#-monitor-mode-injection).
@@ -119,6 +120,8 @@ A GitHub Actions CI/CD pipeline that builds a custom, feature-packed kernel for 
 | `bore` | `false` | Opt-in BORE scheduler patch — **6.6.118/6.6.142 only** (not "A16": 6.6.89 A16 also fails), see [BORE scheduler](#-bore-scheduler). |
 | `lrng` | `false` | Opt-in LRNG v60 RNG replacement — all seven variants, see [LRNG v60](#-lrng-v60). |
 | `hide_ksu_symbols` | `false` | `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS`. `true` hides KSU/SUSFS symbols from `/proc/kallsyms` (stronger concealment) but makes YukiZygisk refuse to load — see [YukiZygisk](#yukizygisk-needs-susfs-symbol-hiding-off-default). |
+| `sdp900ma` | `true` | Faster SDP charging: 900 mA instead of 500 mA on USB data ports (oplus_chg + oplus_chg_v2), mirroring upstream PR #312. Kernel-side, no userland change. |
+| `mlgo` | `false` | Machine Learning Guided Optimization (`-mllvm -regalloc-enable-advisor=release` in KCFLAGS). Compile-time only; skipped with a warning if the Clang lacks the advisor. Make builds only — the Bazel/DDK path never sees `KCFLAGS`. |
 | `kernel_uname` | `OP-WILD` | Release-string suffix. |
 | `clean_build` / `debug` | `false` | Force a full rebuild / emit debug artifacts. |
 | `release_type` | `none` | `none`, `prerelease`, or `release`. |
@@ -308,6 +311,30 @@ the `VMA_PAD_START` fallback, and `fs/namespace.c` (#1) by the
 
 This is source-level validation only. Nothing here was compiled.
 
+### ADB/JDWP socket hiding and the priority UID filter
+
+Two SUSFS-adjacent features mirror upstream WildKernels main
+([PR #306](https://github.com/WildKernels/OnePlus_KernelSU_SUSFS/pull/306),
+commit `eb04f8cad`):
+
+- **`hide_adb_jdwp_sockets.patch`** (applied after the main SUSFS patch) hides
+  `/dev/socket/adbd` and the `@jdwp-control` abstract socket from app UIDs —
+  `readdir`/`stat`/`connect`/`bind`/`/proc/net/unix` all return ENOENT/EACCES
+  for non-root callers, so apps cannot detect an active ADB or Java-debug
+  session. adbd itself is unaffected. The patch is self-contained (it defines
+  `SUSFS_FILLDIR_SKIP` in its own `susfs_def.h` hunk) but calls
+  `susfs_is_current_app_uid()`, which only exists in the v2.4.0-era patch set.
+  The action greps the patched `susfs_def.h` for the helper and applies the
+  patch only when present — so **KSU builds get it, KSUN builds (v2.2.0 pin,
+  no helper) skip it** until that pin carries the symbol.
+- **`CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y`** enables SUSFS's user-defined
+  UID priority filtering for `getpriority`/`setpriority`/`ioprio_*`. Same
+  gating problem, same solution: the Kconfig entry is only written when
+  `kernel/Kconfig` in the patched tree declares the symbol.
+
+Both gates log which branch they took, so a green build that skipped one is
+visible in the log rather than silent.
+
 To move the pins, change all four values together and re-run a build; the
 `Resolve SUSFS ref` / `Resolve KernelSU ref` steps turn any unresolvable ref
 into a hard failure before compilation starts.
@@ -322,6 +349,7 @@ into a hard failure before compilation starts.
 | `Image` | Raw ARM64 kernel image |
 | `kernel_modules_<MODEL>_<OS>_<KERNEL>.zip` | External Wi-Fi/CAN modules, flattened `modules.dep`, `nethunter-wifi.sh` |
 | `Nethunter-Wireless-Firmware-<VER>.zip` | Re-published unmodified from `nullptr-t-oss/Nethunter-Wireless-Firmware` |
+| `ksu[_variants].apk` (releases only) | Manager APK fetched from the KSU repo's CI for the exact driver commit the kernel was built at (mirrors upstream `8d3502420`). Best-effort: if no manager CI run exists for that commit, the release ships without it and the log says so |
 | `qca_cld3_peach_v2.ko` (DDK) | The vendor Wi-Fi module, standalone |
 | *(with `debug=true`)* | Build/install logs, `vmlinux`, `Module.symvers`, modules tree |
 
