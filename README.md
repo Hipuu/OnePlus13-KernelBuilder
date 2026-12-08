@@ -515,6 +515,24 @@ than appended, so they are asserted explicitly instead of assumed:
 
 `CONFIG_MODULE_SIG_FORCE` is not set, so the unsigned LKM can be inserted.
 
+**Confirmed in a real build**: CI run
+[`48007448400`](https://github.com/Hipuu/OnePlus13-KernelBuilder/actions/runs/48007448400)
+(6.6.89, KSU, `hide_ksu_symbols=false`, 30m49s) succeeded and logged
+`SUSFS symbol hiding: n (YukiZygisk-compatible when 'n')`, then packaged
+`AK3_OP13_A16_android15-6.6.89_KSU_32731_SuSFS_v2.4.0.zip`.
+
+That run also caught a real bug in the first implementation of this change: the
+SUSFS step read a shell variable assigned in the *Validate Inputs* step, and
+composite-action `run:` blocks are separate processes, so it died with
+`hide_ksu_symbols: unbound variable` before writing any config (run
+`48005784444`). The step now reads `OP_HIDE_KSU_SYMBOLS` from the environment the
+Parse step exports, and a validator check flags any future use of a step-local
+alias outside the step that defines it.
+
+**Not verified**: none of this proves YukiZygisk actually loads. That needs the
+LKM installed through the root manager on a device running this kernel, which
+has not been tested here.
+
 ### `CONFIG_KSU_SUSFS_ENABLE_LOG` is load-bearing
 
 SUSFS v2.4.0's `fs/susfs.c` defines `SUSFS_LOGI`/`SUSFS_LOGE` fallbacks in the
