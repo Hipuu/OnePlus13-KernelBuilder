@@ -452,7 +452,8 @@ standalone LKM resolves the root manager through those symbols. Plain
 
 Because that option is `default y` in the SUSFS Kconfig
 (`10_enable_susfs_for_ksu.patch`), **omitting the line does not disable it** —
-verified against the kernel's own `kconfig` parser:
+verified against the kernel's own `kconfig` parser (`.test_hide_semantics.sh`,
+local tooling, untracked):
 
 | `.config` content | Resolved value | YukiZygisk |
 |---|---|---|
@@ -463,7 +464,10 @@ verified against the kernel's own `kconfig` parser:
 So the explicit `=n` is load-bearing, and the build now drives it from a
 `hide_ksu_symbols` dispatch input (default `false`) instead of a hardcoded line.
 Turning it on restores the stronger concealment at the cost of YukiZygisk, and
-the build says so in a `::warning::`.
+the build says so in a `::warning::`. Three regressions are caught by CI rather
+than shipped: hardcoding the flag back to `=y`, dropping the line entirely
+(which re-enables hiding via the Kconfig default), and flipping the workflow
+default to `true`.
 
 The other YukiZygisk prerequisites are inherited from the base defconfig rather
 than appended, so they are asserted explicitly instead of assumed:
