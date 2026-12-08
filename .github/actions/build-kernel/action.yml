@@ -1355,7 +1355,7 @@ runs:
         # on CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y, because hiding strips the
         # KernelSU symbols it resolves to find the root manager. Plain
         # CONFIG_KSU_SUSFS=y only produces a warning there, so it coexists.
-        if [ "$hide_ksu_symbols" = "true" ]; then
+        if [ "${OP_HIDE_KSU_SYMBOLS:-false}" = "true" ]; then
           HIDE_SYMBOLS_VALUE="y"
         else
           HIDE_SYMBOLS_VALUE="n"

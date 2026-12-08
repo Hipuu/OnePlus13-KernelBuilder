@@ -588,7 +588,7 @@ Kconfig probes `$(CC)` even when it is only building its own config tool.
 
 `.negative_test_ci.py` injects each regression the validator claims to catch
 into a throwaway copy of the tree and asserts the validator fails with the
-expected message, plus positive controls that the unmodified tree passes. Eleven
+expected message, plus positive controls that the unmodified tree passes. Twelve
 cases run without a kernel tree; four more run when `KERNEL_TREE` is set. A
 check that cannot fail is worse than no check, so this is what keeps the
 validator honest.
