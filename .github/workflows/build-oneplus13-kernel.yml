@@ -101,10 +101,10 @@ on:
         type: boolean
         default: true
       battery_save:
-        description: 'Battery-first opt-ins: WQ power-efficient workqueues, RCU normal-after-boot, cpuss sleep-stats blacklist (small latency/observability tradeoffs, see README)'
+        description: 'Battery-first: WQ power-efficient workqueues plus the wakelock-expiry and MGLRU working-set patches (small latency/behaviour tradeoffs, see README)'
         required: true
         type: boolean
-        default: false
+        default: true
       audit_off:
         description: 'Disable kernel audit logging via cmdline audit=0 (dmesg hygiene; on this permissive-SELinux device audit churn is otherwise constant)'
         required: true

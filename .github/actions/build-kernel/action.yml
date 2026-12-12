@@ -1879,7 +1879,16 @@ runs:
           echo "Skipping force_tcp_nodelay (BBR/BBR3 enabled)"
         fi
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_gc_thread_sleep_time.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/add_timeout_wakelocks_globally.patch"
+        # The 500 ms cap on indefinite /sys/power/wake_lock holds is the one
+        # battery patch that can change behaviour: Android's PowerManagerService
+        # takes non-expiring partial wakelocks through that interface, so each
+        # one now lapses after 500 ms. Follow battery_save; the battery step
+        # below re-applies it as a fallback under the same gate.
+        if [ "${OP_BATTERY_SAVE:-false}" = "true" ]; then
+          patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/add_timeout_wakelocks_globally.patch"
+        else
+          echo "battery_save=false: skipping add_timeout_wakelocks_globally"
+        fi
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/f2fs_reduce_congestion.patch"
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_freeze_timeout.patch"
 
@@ -1972,22 +1981,37 @@ runs:
         # failures so the log stays actionable (the warnings were pure noise
         # on 6.6.118 while still catching real regressions elsewhere).
         cd "$COMMON_KERNEL_FOLDER"
-        for p in \
-          add_timeout_wakelocks_globally \
-          avoid_extra_s2idle_wake_attempts \
-          minimise_wakeup_time \
-          reduce_freeze_timeout \
-          reduce_pci_pme_wakeups \
-          silence_irq_cpu_logspam \
-          silence_system_logspam \
-          increase_ext4_default_commit_age \
-          f2fs_enlarge_min_fsync_blocks \
-          0001-mglru-default-min-ttl-1000ms \
-          0001-alarmtimer-fix-forward-arg-order \
-          0001-cpuidle-teo-drop-target-residency-check \
-          0001-cpuidle-menu-residency-threshold-polling \
+        # Two of these carry a user-visible tradeoff, so they follow
+        # battery_save instead of running unconditionally:
+        #   * add_timeout_wakelocks_globally caps every indefinite
+        #     /sys/power/wake_lock hold at 500 ms, so Android's non-expiring
+        #     partial wakelocks silently lapse; and
+        #   * 0001-mglru-default-min-ttl-1000ms raises the working-set floor
+        #     that lru_gen_age_node() uses to call out_of_memory(), trading
+        #     thrashing for kernel OOM kills under extreme pressure.
+        battery_patches="
+          avoid_extra_s2idle_wake_attempts
+          minimise_wakeup_time
+          reduce_freeze_timeout
+          reduce_pci_pme_wakeups
+          silence_irq_cpu_logspam
+          silence_system_logspam
+          increase_ext4_default_commit_age
+          f2fs_enlarge_min_fsync_blocks
+          0001-alarmtimer-fix-forward-arg-order
+          0001-cpuidle-teo-drop-target-residency-check
+          0001-cpuidle-menu-residency-threshold-polling
           0001-cpuidle-menu-tick-stopped-timer-check
-        do
+        "
+        if [ "${OP_BATTERY_SAVE:-false}" = "true" ]; then
+          battery_patches="$battery_patches
+          add_timeout_wakelocks_globally
+          0001-mglru-default-min-ttl-1000ms"
+        else
+          echo "ℹ️ battery_save=false: skipping add_timeout_wakelocks_globally and the MGLRU min_ttl default"
+        fi
+
+        for p in $battery_patches; do
           echo "Patching $p.patch"
           PATCH_LOG="$RUNNER_TEMP/battery-$p.log"
           # patch exits non-zero both for genuine rejects and for
@@ -2944,13 +2968,15 @@ runs:
         CONFIG_SCHED_CLUSTER=y
         EOF
 
-    # Opt-in, perf-first battery knobs. Kept out of the stock defconfigs
-    # because each carries a measured tradeoff (documented in README):
-    # workqueue power-efficiency has a small latency cost per its Kconfig
-    # help text, RCU normal-after-boot trades an all-core IPI wakeup pattern
-    # for batched grace periods after boot, and the audit log on this
-    # permissive-SELinux device is constant churn. The user opts in per run
-    # via the workflow inputs (config JSON keys are the recorded defaults).
+    # Opt-in battery knob. Kept out of the stock defconfigs because it carries
+    # a measured tradeoff (documented in README): workqueue power-efficiency
+    # has a small latency cost per its Kconfig help text. rcu_normal_after_boot
+    # was dropped: the kernel already un-expedites at boot end, so the token
+    # only downgrades explicit synchronize_rcu_expedited() callers (latency,
+    # no power win). The qcom_cpuss_sleep_stats blacklist was dropped too --
+    # those drivers only expose debugfs counters, so blocking them saved
+    # nothing. audit_off stays separate: on this permissive-SELinux device the
+    # audit log is constant churn, and the gain is log hygiene, not battery.
     - name: Add Battery save configs
       if: ${{ env.OP_BATTERY_SAVE == 'true' || env.OP_AUDIT_OFF == 'true' }}
       shell: bash
@@ -2961,9 +2987,6 @@ runs:
         if [ "$OP_AUDIT_OFF" = "true" ]; then
           extra="$extra audit=0"
         fi
-        if [ "$OP_BATTERY_SAVE" = "true" ]; then
-          extra="$extra rcupdate.rcu_normal_after_boot=1"
-        fi
         # Replace the base defconfig's CMDLINE rather than appending a second
         # line for it. Last-assignment-wins does pick the appended value on the
         # plain `make` path, but that path only warns -- and DDK escalates any
@@ -2973,8 +2996,6 @@ runs:
         # CMDLINE"), so on DDK variants the append killed sun_perf_config and
         # the whole Bazel build before modpost ever ran (runs 38382150296,
         # 38879089558). Strip any prior line first, matching STRIP_KEYS above.
-        # rcupdate.rcu_normal_after_boot keeps the vendor's expedited-GP boot
-        # path and only relaxes after boot end.
         CMDLINE_LINE="CONFIG_CMDLINE=\"console=ttynull stack_depot_disable=on cgroup_disable=pressure kasan.stacktrace=off kvm-arm.mode=protected bootconfig ioremap_guard${extra}\""
         if [ -n "$extra" ]; then
           COMMON_DEF="$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
@@ -3121,19 +3142,6 @@ runs:
         for mod in "${ADDR[@]}"; do
           [[ -n "$mod" ]] && modules+=("$mod")
         done
-
-        # Battery-save opt-in: these two sleep-stats drivers do no per-idle
-        # work (hardware counters read from debugfs) and cost ~0 battery; the
-        # only real effect of blocking them is losing the debugfs node vendor
-        # tooling reads, so they are gated behind the battery flag.
-        if [ "$OP_BATTERY_SAVE" = "true" ]; then
-          if [[ ! " ${modules[*]} " =~ " qcom_cpuss_sleep_stats " ]]; then
-            modules+=("qcom_cpuss_sleep_stats")
-          fi
-          if [[ ! " ${modules[*]} " =~ " qcom_cpuss_sleep_stats_v4 " ]]; then
-            modules+=("qcom_cpuss_sleep_stats_v4")
-          fi
-        fi
 
         if [ "$OP_BBR" = "true" ] || [ "$OP_BBR3" = "true" ]; then
           if [[ ! " ${modules[*]} " =~ " oplus_network_tuning " ]]; then

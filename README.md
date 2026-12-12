@@ -48,7 +48,7 @@ A GitHub Actions CI/CD pipeline that builds a custom, feature-packed kernel for 
 > - 🧩 **Extras** — **ADIOS** I/O scheduler, **zram lz4/zstd backports**, **Re-Kernel** freeze-notification LKM.
 > - 🧠 **BORE scheduler** — opt-in burst-time scoring on top of EEVDF, so interactive work wins under load. A scheduler change, so it stays off by default. See [BORE scheduler](#-bore-scheduler).
 > - 🎲 **LRNG v60** — opt-in replacement for the kernel RNG: independent IRQ/CPU/Jitter entropy sources feeding a ChaCha20 DRBG instead of one BLAKE2s pool. An entropy-subsystem change, so it stays off by default. See [LRNG v60](#-lrng-v60).
-> - 🔋 **Battery** — an always-on patch series plus opt-in `battery_save` / `audit_off` knobs. See [Battery](#-battery--power-tweaks).
+> - 🔋 **Battery** — a patch series plus `battery_save` (on by default) / `audit_off` knobs. See [Battery](#-battery--power-tweaks).
 > - 🌐 **Networking** — BBR / BBRv3, TTL target, IP_SET & IPv6 NAT, FQ/CAKE/PIE, NTSync, TMPFS xattr/ACL.
 > - 🖥️ **Droidspaces** — SYSVIPC / PID_NS / POSIX_MQUEUE for portable Linux containers.
 > - 🚀 **Oryon tuning** — `-mcpu=oryon-1`, ThinLTO with a persistent cache.
@@ -116,7 +116,8 @@ A GitHub Actions CI/CD pipeline that builds a custom, feature-packed kernel for 
 | `ddk` / `ddk_injection` | `true` | Bazel-Kleaf build + qcacld injection (6.6.118/6.6.142 A16 only). |
 | `optimize_level` / `lto` | `O2` / `thin` | Compiler optimization. `thin` enables the persistent ThinLTO cache; `none` maps to `CONFIG_LTO_NONE` and is now asserted in the resolved `.config` (see note below). |
 | `compiler` | `zycromerz-19` | Or `manifest` for the pinned Clang. |
-| `battery_save` / `audit_off` | `false` | Opt-in power knobs. |
+| `battery_save` | `true` | Battery-first: `CONFIG_WQ_POWER_EFFICIENT_DEFAULT`, wakelock expiry and the MGLRU working-set floor. See [Battery](#-battery--power-tweaks). |
+| `audit_off` | `false` | Appends `audit=0` to the kernel cmdline (log hygiene, not battery). |
 | `bore` | `false` | Opt-in BORE scheduler patch — **6.6.118/6.6.142 only** (not "A16": 6.6.89 A16 also fails), see [BORE scheduler](#-bore-scheduler). |
 | `lrng` | `false` | Opt-in LRNG v60 RNG replacement — all seven variants, see [LRNG v60](#-lrng-v60). |
 | `hide_ksu_symbols` | `false` | `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS`. `true` hides KSU/SUSFS symbols from `/proc/kallsyms` (stronger concealment) but makes YukiZygisk refuse to load — see [YukiZygisk](#yukizygisk-needs-susfs-symbol-hiding-off-default). |
@@ -183,23 +184,25 @@ The loader displaces the platform Wi-Fi stack only when a loaded driver actually
 
 ## Battery & power tweaks
 
-An always-on, idempotent, `--forward`-safe patch series (`.github/actions/build-kernel/files/battery/`):
+A `--forward`-safe patch series (`.github/actions/build-kernel/files/battery/`), applied on every build. The two patches that change runtime behaviour follow `battery_save` (on by default); the rest are unconditional:
 
-- **Wakelock entropy** — a global 500 ms timeout on new wakelocks, so stray locks cannot pin the CPU awake.
-- **s2idle / freeze** — wake once from s2idle; freeze timeout reduced to 1 s.
+- **Wakelock expiry** (`battery_save`) — a global 500 ms timeout on new wakelocks, so stray locks cannot pin the CPU awake. This also caps Android's non-expiring `/sys/power/wake_lock` partial wakelocks; kernel `wakeup_source` users are unaffected.
+- **MGLRU working-set floor** (`battery_save`) — `lru_gen_min_ttl_ms` defaults to 1 s instead of 0, so the current working set is not evicted the moment memory pressure appears. Under extreme pressure this trades thrashing for kernel OOM kills.
+- **s2idle / freeze** — wake once from s2idle; freeze timeout reduced to 1 s (20 s on the stock base).
 - **ext4/f2fs** — larger default commit age / `min_fsync_blocks` so writes batch.
 - **`alarmtimer` / hrtimer / PCI PME** — minimised wake timeout, no pointless reprogramming, fewer PME wakeups.
 - **Log spam** — `devkmsg` and IRQ-affinity spam silenced.
 - **Vendor tasktracker** — gate the `oplus_bsp_schedinfo` periodic hrtimer on `tasktrack_enable`.
+- **cpuidle** — the upstream menu/teo idle-governor fixes. `menu` is the governor in use here (rating 20 vs `teo`'s 19), so the teo fix stays inert unless something switches governors.
 
-### Opt-in knobs (both default `false`)
+### Battery knobs
 
-| Knob | What it does | Trade-off |
-|---|---|---|
-| `battery_save` | `CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y`; appends `rcupdate.rcu_normal_after_boot=1` to `CONFIG_CMDLINE`; blacklists `qcom_cpuss_sleep_stats{,_v4}` | Small latency overhead on workqueue-heavy paths; the sleep-stats drivers cost ~0 battery — blocking them only removes a debugfs node |
-| `audit_off` | Appends `audit=0` to `CONFIG_CMDLINE` | On this permissive-SELinux device audit churn is constant; the gain is log hygiene, not battery |
+| Knob | Default | What it does | Trade-off |
+|---|---|---|---|
+| `battery_save` | `true` | Enables the two behaviour-changing patches above and `CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y` | Small latency cost on workqueue-heavy paths; the wakelock cap can let the SoC suspend under a long-running background task |
+| `audit_off` | `false` | Appends `audit=0` to `CONFIG_CMDLINE` | On this permissive-SELinux device audit churn is constant; the gain is log hygiene, not battery |
 
-A `service.d` script (`files/battery/99-battery-tweaks.sh`) adds `vm.page-cluster=0` and `oplus_log_level=1` at boot.
+`files/battery/99-battery-tweaks.sh` is **not** installed by the build. It is a KernelSU `service.d` script (`vm.page-cluster=0`, `oplus_log_level=1`) with manual install instructions in its header; `page-cluster=0` is a workload-dependent trade-off, not a default.
 
 ---
 > [!IMPORTANT]
