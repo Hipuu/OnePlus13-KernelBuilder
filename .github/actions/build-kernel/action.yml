@@ -4057,7 +4057,7 @@ runs:
         MPMAP="-fmacro-prefix-map=${WORKSPACE}=."
         FPMAP="-ffile-prefix-map=${WORKSPACE}=."
 
-        export KCFLAGS="${MLGO_KCFLAGS:-} ${KCFLAGS:-} $MAP $MPMAP $FPMAP -no-canonical-prefixes -fdiagnostics-color=never -Qunused-arguments -Wno-unused-command-line-argument -D__ANDROID_COMMON_KERNEL__"
+        export KCFLAGS="${KCFLAGS:-} $MAP $MPMAP $FPMAP -no-canonical-prefixes -fdiagnostics-color=never -Qunused-arguments -Wno-unused-command-line-argument -D__ANDROID_COMMON_KERNEL__"
         export KCPPFLAGS="${KCPPFLAGS:-} $MAP $MPMAP $FPMAP"
 
         export LLVM=1 LLVM_IAS=1
@@ -4077,15 +4077,29 @@ runs:
         # the advisor models, so probe the flag the way upstream does and skip
         # with a warning when the compiler rejects it (mirrors upstream
         # OnePlus_KernelSU_SUSFS add_kcflag behaviour).
+        #
+        # The probe runs after KCFLAGS was exported above because it needs the
+        # toolchain _setup_env.sh just resolved, so the accepted flag is folded
+        # into KCFLAGS here. Do not assign a separate variable instead: KCFLAGS
+        # is copied into the environment before this point, so a later
+        # `MLGO_KCFLAGS=...` would never reach the compiler.
         if [ "${OP_MLGO:-false}" = "true" ]; then
           MLGO_FLAG="-mllvm -regalloc-enable-advisor=release"
           if printf 'int g(int a){return a+1;} int f(int a){return g(a)*2;}\n' \
               | "$CLANG_BIN_PATH/clang" --target=aarch64-linux-gnu -O2 $MLGO_FLAG -x c - -c -o /dev/null 2>/dev/null; then
-            MLGO_KCFLAGS="$MLGO_FLAG"
+            export KCFLAGS="${KCFLAGS} ${MLGO_FLAG}"
             echo "mlgo: regalloc advisor enabled (clang accepted the flag)"
           else
             echo "::warning::mlgo=true but this Clang rejects -regalloc-enable-advisor=release; skipping"
           fi
+        fi
+
+        # Guard the ordering above: mlgo is only meaningful if the flag is in
+        # the KCFLAGS make will use. A future reorder that drops it should fail
+        # here, not ship a kernel that silently ignored the option.
+        if [ "${OP_MLGO:-false}" = "true" ] && [[ "$KCFLAGS" != *regalloc-enable-advisor* ]]; then
+          echo "::error::mlgo=true but -regalloc-enable-advisor is missing from KCFLAGS"
+          exit 1
         fi
 
         # ld-wrapper is only needed for thin LTO to spread work across cores
