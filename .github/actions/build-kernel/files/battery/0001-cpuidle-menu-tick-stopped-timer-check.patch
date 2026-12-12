@@ -31,16 +31,18 @@ Reviewed-by: Christian Loehle <christian.loehle@arm.com>
 Link: https://patch.msgid.link/5959091.DvuYhMxLoT@rafael.j.wysocki
 Signed-off-by: Sasha Levin <sashal@kernel.org>
 ---
-cpuidle: governors: menu: Always check timers with tick stopped (stable 72b2db83705b). Battery-critical: without the tick_nohz_tick_stopped() guard, a tick-stopped CPU can pick a state deeper than the nearest timer allows. The Hipuu 6.6.142 fork already carries this; on that base the patch reports Reversed and is skipped.
+cpuidle: governors: menu: Always check timers with tick stopped (stable 72b2db83705b). Battery-critical: without the tick_nohz_tick_stopped() guard, a tick-stopped CPU can pick a state deeper than the nearest timer allows. This variant targets the pre-80606f4e wrapped layout used by 6.6.30/6.6.56/6.6.66/6.6.89 (`if (tick_nohz_tick_stopped()) { ... } else { ... }`); 6.6.118 uses the -unwrapped variant, and the Hipuu 6.6.142 fork already carries the fix.
 
- drivers/cpuidle/governors/menu.c | 22 +++++++++++-----------
- 1 file changed, 11 insertions(+), 11 deletions(-)
+ drivers/cpuidle/governors/menu.c | 41 ++++++++++++++++++++++++-----------------
+ 1 file changed, 19 insertions(+), 22 deletions(-)
 
 diff --git a/drivers/cpuidle/governors/menu.c b/drivers/cpuidle/governors/menu.c
-index 864a7be7ba485..bedf6c4b8d1b5 100644
+index b96e3da0fedd..dcfe91f9efe6 100644
 --- a/drivers/cpuidle/governors/menu.c
 +++ b/drivers/cpuidle/governors/menu.c
-@@ -269,7 +269,7 @@ static int menu_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
+--- a/drivers/cpuidle/governors/menu.c
++++ b/drivers/cpuidle/governors/menu.c
+@@ -279,7 +279,7 @@
  
  	/* Find the shortest expected idle interval. */
  	predicted_ns = get_typical_interval(data) * NSEC_PER_USEC;
@@ -49,7 +51,7 @@ index 864a7be7ba485..bedf6c4b8d1b5 100644
  		unsigned int timer_us;
  
  		/* Determine the time till the closest timer. */
-@@ -289,6 +289,16 @@ static int menu_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
+@@ -299,6 +299,16 @@
  				   RESOLUTION * DECAY * NSEC_PER_USEC);
  		/* Use the lowest expected idle interval to pick the idle state. */
  		predicted_ns = min((u64)timer_us * NSEC_PER_USEC, predicted_ns);
@@ -66,20 +68,39 @@ index 864a7be7ba485..bedf6c4b8d1b5 100644
  	} else {
  		/*
  		 * Because the next timer event is not going to be determined
-@@ -314,16 +324,6 @@ static int menu_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
+@@ -324,27 +334,14 @@
  		return 0;
  	}
  
--	/*
--	 * If the tick is already stopped, the cost of possible short idle
--	 * duration misprediction is much higher, because the CPU may be stuck
--	 * in a shallow idle state for a long time as a result of it.  In that
--	 * case, say we might mispredict and use the known time till the closest
--	 * timer event for the idle state selection.
--	 */
--	if (tick_nohz_tick_stopped() && predicted_ns < TICK_NSEC)
--		predicted_ns = data->next_timer_ns;
--
+-	if (tick_nohz_tick_stopped()) {
+-		/*
+-		 * If the tick is already stopped, the cost of possible short
+-		 * idle duration misprediction is much higher, because the CPU
+-		 * may be stuck in a shallow idle state for a long time as a
+-		 * result of it.  In that case say we might mispredict and use
+-		 * the known time till the closest timer event for the idle
+-		 * state selection.
+-		 */
+-		if (predicted_ns < TICK_NSEC)
+-			predicted_ns = data->next_timer_ns;
+-	} else {
+-		/*
+-		 * Use the performance multiplier and the user-configurable
+-		 * latency_req to determine the maximum exit latency.
+-		 */
+-		interactivity_req = div64_u64(predicted_ns,
+-					      performance_multiplier(nr_iowaiters));
+-		if (latency_req > interactivity_req)
+-			latency_req = interactivity_req;
+-	}
++	/*
++	 * Use the performance multiplier and the user-configurable
++	 * latency_req to determine the maximum exit latency.
++	 */
++	interactivity_req = div64_u64(predicted_ns,
++				      performance_multiplier(nr_iowaiters));
++	if (latency_req > interactivity_req)
++		latency_req = interactivity_req;
+ 
  	/*
  	 * Find the idle state with the lowest power while satisfying
- 	 * our constraints.

@@ -1960,7 +1960,6 @@ runs:
           reduce_freeze_timeout
           f2fs_enlarge_min_fsync_blocks
           0001-alarmtimer-fix-forward-arg-order
-          0001-cpuidle-menu-tick-stopped-timer-check
         "
         if [ "${OP_BATTERY_SAVE:-false}" = "true" ]; then
           battery_patches="$battery_patches
@@ -2011,6 +2010,29 @@ runs:
             cat "$PATCH_LOG"
           fi
         done
+
+        # cpuidle menu: upstream 80606f4e (always check the timers when the
+        # tick is stopped). Two pre-fix layouts exist in the pinned bases, so
+        # pick the matching patch:
+        #   * wrapped   - 6.6.30/56/66/89 keep the check inside
+        #                 `if (tick_nohz_tick_stopped()) { ... } else { ... }`
+        #   * unwrapped - 6.6.118 uses the two-line post-5484e31 form
+        # The Hipuu 6.6.142 fork already carries the fix, so the first marker
+        # skips the block entirely.
+        MENU_C=drivers/cpuidle/governors/menu.c
+        if grep -qF 'RESIDENCY_THRESHOLD_NS || tick_nohz_tick_stopped()' "$MENU_C"; then
+          echo "ℹ️ cpuidle menu tick-stopped fix already present in this base; skipping"
+        elif grep -qF 'if (tick_nohz_tick_stopped()) {' "$MENU_C"; then
+          echo "Patching 0001-cpuidle-menu-tick-stopped-timer-check.patch (wrapped layout)"
+          patch -p1 --forward < "$BATTERY_PATCHES/0001-cpuidle-menu-tick-stopped-timer-check.patch" || {
+            echo "::warning::menu tick-stopped patch did not apply (wrapped layout)"
+          }
+        else
+          echo "Patching 0001-cpuidle-menu-tick-stopped-timer-check-unwrapped.patch"
+          patch -p1 --forward < "$BATTERY_PATCHES/0001-cpuidle-menu-tick-stopped-timer-check-unwrapped.patch" || {
+            echo "::warning::menu tick-stopped patch did not apply (unwrapped layout)"
+          }
+        fi
 
         echo "✅ Battery optimization patches applied"
         echo "::endgroup::"
