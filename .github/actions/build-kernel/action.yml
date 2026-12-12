@@ -1904,22 +1904,12 @@ runs:
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/re_write_limitation_scaling_min_freq.patch"
         echo "Patching adjust_cpu_scan_order.patch"
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/adjust_cpu_scan_order.patch"
-        echo "Patching avoid_extra_s2idle_wake_attempts.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/avoid_extra_s2idle_wake_attempts.patch"
         echo "Patching disable_cache_hot_buddy.patch"
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/disable_cache_hot_buddy.patch"
         echo "Patching f2fs_enlarge_min_fsync_blocks.patch"
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/f2fs_enlarge_min_fsync_blocks.patch"
-        echo "Patching increase_ext4_default_commit_age.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/increase_ext4_default_commit_age.patch"
         echo "Patching increase_sk_mem_packets.patch"
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/increase_sk_mem_packets.patch"
-        echo "Patching reduce_pci_pme_wakeups.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/reduce_pci_pme_wakeups.patch"
-        echo "Patching silence_irq_cpu_logspam.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/silence_irq_cpu_logspam.patch"
-        echo "Patching silence_system_logspam.patch"
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/silence_system_logspam.patch"
         echo "Patching use_unlikely_wrap_cpufreq.patch"
         patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/use_unlikely_wrap_cpufreq.patch"
 
@@ -1933,30 +1923,6 @@ runs:
         set -euo pipefail
         echo "::group::Apply battery optimization patches"
         BATTERY_PATCHES="$GITHUB_ACTION_PATH/files/battery"
-
-        # A2: upstream hrtimer redundant-reprogram fix (stable ece8be21d8c93)
-        cd "$COMMON_KERNEL_FOLDER"
-        echo "Patching 0001-hrtimer-avoid-pointless-reprogramming.patch"
-        # Skip when the base already ships this fix in either form: the Hipuu
-        # fork carries the upstream in_hrtirq early-return, and every 6.6.y
-        # base newer than 6.6.30 carries the newer CSD-kick rework, which is a
-        # superset of this fix. In practice only 6.6.30 receives the patch;
-        # its hunk is pinned to 6.6.30's exact region with trailing context,
-        # and --fuzz=0 keeps that application self-verifying — at default
-        # fuzz GNU patch can drop context and blind-apply at the recorded
-        # line number (6.6.118's first run wedged the block into the middle
-        # of a stock comment and failed to compile hrtimer.c).
-        if grep -qF 'new_base->cpu_base->in_hrtirq' kernel/time/hrtimer.c \
-           || grep -qF 'hrtimer_base_csd' kernel/time/hrtimer.c; then
-          # Both forms end in the same behavior (skip the pointless
-          # reprogram), so a skip here is the desired end-state, not a
-          # warning.
-          echo "ℹ️ hrtimer reprogram fix already present in this base; skipping"
-        else
-          patch -p1 --forward --fuzz=0 < "$BATTERY_PATCHES/0001-hrtimer-avoid-pointless-reprogramming.patch" || {
-            echo "::warning::hrtimer reprogram patch did not apply cleanly; may already be present"
-          }
-        fi
 
         # A1: gate task-tracker hrtimer on tasktrack_enable (vendor module)
         # The patch path is cpu/sched/sched_info/osi_tasktrack.c home-relative,
@@ -1990,17 +1956,10 @@ runs:
         #     that lru_gen_age_node() uses to call out_of_memory(), trading
         #     thrashing for kernel OOM kills under extreme pressure.
         battery_patches="
-          avoid_extra_s2idle_wake_attempts
           minimise_wakeup_time
           reduce_freeze_timeout
-          reduce_pci_pme_wakeups
-          silence_irq_cpu_logspam
-          silence_system_logspam
-          increase_ext4_default_commit_age
           f2fs_enlarge_min_fsync_blocks
           0001-alarmtimer-fix-forward-arg-order
-          0001-cpuidle-teo-drop-target-residency-check
-          0001-cpuidle-menu-residency-threshold-polling
           0001-cpuidle-menu-tick-stopped-timer-check
         "
         if [ "${OP_BATTERY_SAVE:-false}" = "true" ]; then

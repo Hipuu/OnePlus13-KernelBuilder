@@ -188,12 +188,13 @@ A `--forward`-safe patch series (`.github/actions/build-kernel/files/battery/`),
 
 - **Wakelock expiry** (`battery_save`) — a global 500 ms timeout on new wakelocks, so stray locks cannot pin the CPU awake. This also caps Android's non-expiring `/sys/power/wake_lock` partial wakelocks; kernel `wakeup_source` users are unaffected.
 - **MGLRU working-set floor** (`battery_save`) — `lru_gen_min_ttl_ms` defaults to 1 s instead of 0, so the current working set is not evicted the moment memory pressure appears. Under extreme pressure this trades thrashing for kernel OOM kills.
-- **s2idle / freeze** — wake once from s2idle; freeze timeout reduced to 1 s (20 s on the stock base).
-- **ext4/f2fs** — larger default commit age / `min_fsync_blocks` so writes batch.
-- **`alarmtimer` / hrtimer / PCI PME** — minimised wake timeout, no pointless reprogramming, fewer PME wakeups.
-- **Log spam** — `devkmsg` and IRQ-affinity spam silenced.
-- **Vendor tasktracker** — gate the `oplus_bsp_schedinfo` periodic hrtimer on `tasktrack_enable`.
-- **cpuidle** — the upstream menu/teo idle-governor fixes. `menu` is the governor in use here (rating 20 vs `teo`'s 19), so the teo fix stays inert unless something switches governors.
+- **`alarmtimer`** — cut the post-abort wakeup window from 2 s to the next alarm's own delay + 1 ms, and fix the `alarm_forward()` argument order that broke overrun accounting and fed wrong intervals into that logic.
+- **Freeze timeout** — 20 s → 1 s, so a task that cannot freeze stops keeping the SoC awake for 20 s.
+- **f2fs** — raise `min_fsync_blocks` (8 → 20) so data-partition flushes batch.
+- **Vendor tasktracker** — gate the `oplus_bsp_schedinfo` hrtimer on `tasktrack_enable`; it otherwise fires 7.5×/s to do nothing on production builds.
+- **cpuidle menu** — the upstream tick-stopped timer check, so a tick-stopped CPU cannot pick an idle state deeper than the nearest timer allows.
+
+Dropped as no measurable battery effect: the `devkmsg`/IRQ log-spam filters (logging only), ext4 commit age (the data partition is f2fs; ext4 is read-only here), `avoid_extra_s2idle_wake_attempts` (a duplicate-call micro-opt), the PCI PME scan interval (the scan only runs while a PME is pending), the 6.6.30-only hrtimer reprogram fix, and the two cpuidle patches (pseries residency threshold, and teo, which `menu` outranks).
 
 ### Battery knobs
 
