@@ -125,16 +125,6 @@ on:
         required: true
         type: boolean
         default: false
-      sdp900ma:
-        description: 'Faster SDP charging: allow 900 mA instead of 500 mA on USB data ports (Standard Downstream Port, i.e. plugged into a PC). Rewrites the OPLUS charger power-table entry (2500 -> 4500 mW) and adds the oplus_sdp_900ma driver; handles both oplus_chg.ko and oplus_chg_v2.ko frameworks'
-        required: true
-        type: boolean
-        default: true
-      mlgo:
-        description: 'Machine Learning Guided Optimization: -mllvm -regalloc-enable-advisor=release in KCFLAGS. Compile-time only; skipped with a warning if the selected Clang lacks the ML regalloc advisor'
-        required: true
-        type: boolean
-        default: false
       kernel_uname:
         description: Kernel uname suffix
         required: true
@@ -389,8 +379,6 @@ jobs:
           DDK: ${{ inputs.ddk }}
           DDK_INJECTION: ${{ inputs.ddk_injection }}
           HIDE_KSU_SYMBOLS: ${{ inputs.hide_ksu_symbols }}
-          SDP900MA: ${{ inputs.sdp900ma }}
-          MLGO: ${{ inputs.mlgo }}
         run: |
           set -euo pipefail
           if [ "$COMPILER_MODE" = manifest ]; then
@@ -428,12 +416,10 @@ jobs:
             --argjson ddk "$ddk" \
             --argjson ddk_injection "$ddk_injection" \
             --argjson hide_ksu_symbols "$HIDE_KSU_SYMBOLS" \
-            --argjson sdp900ma "$SDP900MA" \
-            --argjson mlgo "$MLGO" \
             --arg lto "$LTO_MODE" \
             --arg zyc "$zyc_compiler" \
             --arg uname "$KERNEL_UNAME" \
-            '.susfs = $susfs | .opt = $opt | .battery_save = $battery_save | .audit_off = $audit_off | .bore = $bore | .lrng = $lrng | .nethunter = $nethunter | .wireless_modules = $wireless_modules | .ddk = $ddk | .ddk_injection = $ddk_injection | .hide_ksu_symbols = $hide_ksu_symbols | .sdp900ma = $sdp900ma | .mlgo = $mlgo | .lto = $lto | .zyc_compiler = $zyc | .uname = $uname' \
+            '.susfs = $susfs | .opt = $opt | .battery_save = $battery_save | .audit_off = $audit_off | .bore = $bore | .lrng = $lrng | .nethunter = $nethunter | .wireless_modules = $wireless_modules | .ddk = $ddk | .ddk_injection = $ddk_injection | .hide_ksu_symbols = $hide_ksu_symbols | .lto = $lto | .zyc_compiler = $zyc | .uname = $uname' \
             "${{ matrix.config }}")
           echo "config_json=$config_json" >> "$GITHUB_OUTPUT"
           jq . <<< "$config_json"

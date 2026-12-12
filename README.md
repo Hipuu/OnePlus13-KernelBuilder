@@ -40,7 +40,7 @@ A GitHub Actions CI/CD pipeline that builds a custom, feature-packed kernel for 
 >
 > - 🔐 **Root** — KernelSU-Next (default) or KernelSU, resolved to a concrete commit SHA before building.
 > - 🥷 **SUSFS** — root hiding (path/mount/kstat spoofing), optional, default on. Includes ADB/JDWP socket hiding (`/dev/socket/adbd` + `@jdwp-control` become invisible to apps) on the v2.4.0 patch set, mirroring upstream PR #306.
-> - 🔌 **Faster SDP charging** — 900 mA instead of 500 mA on USB data ports (plugging into a PC no longer trickle-charges). On by default; toggle with `sdp900ma`.
+> - 🔌 **Faster SDP charging** — 900 mA instead of 500 mA on USB data ports (plugging into a PC no longer trickle-charges). On by default; toggle with `sdp900ma` in `configs/*.json`.
 > - 🛡️ **BBG (Baseband Guard)** — LSM-based protection for critical device partitions.
 > - 🐉 **NetHunter** — inline configs (Bluetooth, SDR/AirSpy/HackRF, CAN, USB-serial) **plus** external Wi-Fi drivers (`ath9k_htc`/AR9271, `ath10k_usb`, `carl9170`, `rtl8187`, `rtl8xxxu`, `rtw88`, `rt2x00`, `zd1211rw`, `p54`, `mt76`) as loadable modules.
 > - 📡 **Monitor-mode injection** — the internal Qualcomm radio can transmit arbitrary 802.11 management frames. See [below](#-monitor-mode-injection).
@@ -120,12 +120,20 @@ A GitHub Actions CI/CD pipeline that builds a custom, feature-packed kernel for 
 | `bore` | `false` | Opt-in BORE scheduler patch — **6.6.118/6.6.142 only** (not "A16": 6.6.89 A16 also fails), see [BORE scheduler](#-bore-scheduler). |
 | `lrng` | `false` | Opt-in LRNG v60 RNG replacement — all seven variants, see [LRNG v60](#-lrng-v60). |
 | `hide_ksu_symbols` | `false` | `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS`. `true` hides KSU/SUSFS symbols from `/proc/kallsyms` (stronger concealment) but makes YukiZygisk refuse to load — see [YukiZygisk](#yukizygisk-needs-susfs-symbol-hiding-off-default). |
-| `sdp900ma` | `true` | Faster SDP charging: 900 mA instead of 500 mA on USB data ports (oplus_chg + oplus_chg_v2), mirroring upstream PR #312. Kernel-side, no userland change. |
-| `mlgo` | `false` | Machine Learning Guided Optimization (`-mllvm -regalloc-enable-advisor=release` in KCFLAGS). Compile-time only; skipped with a warning if the Clang lacks the advisor. Make builds only — the Bazel/DDK path never sees `KCFLAGS`. |
 | `kernel_uname` | `OP-WILD` | Release-string suffix. |
 | `clean_build` / `debug` | `false` | Force a full rebuild / emit debug artifacts. |
 | `release_type` | `none` | `none`, `prerelease`, or `release`. |
 | `runner` | `github-hosted` | Or `self-hosted`. |
+
+> **25-input ceiling.** GitHub rejects the whole workflow at startup when a
+> `workflow_dispatch` declares more than 25 inputs: the run shows only
+> "Invalid workflow file" and no job ever starts
+> ([run `48968455435`](https://github.com/Hipuu/OnePlus13-KernelBuilder/actions/runs/48968455435)).
+> This form uses 24, so new per-feature knobs go into `configs/*.json` instead:
+> `sdp900ma` (900 mA SDP charging, default `true`) and `mlgo`
+> (`-mllvm -regalloc-enable-advisor=release` in `KCFLAGS`, default `false`,
+> probe-gated) joined `bbr3`, `ntsync`, `bbg`, `ip_set`, `ttl`, `unicode` and
+> `ds` there. `.validate_ci.py` fails when the count exceeds 25.
 
 > **On `lto`:** the three Kconfig choice members are `LTO_NONE`,
 > `LTO_CLANG_THIN` and `LTO_CLANG_FULL` — there is no `LTO_CLANG_NONE`. The
