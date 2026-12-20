@@ -449,6 +449,16 @@ Workarounds, in order of preference:
    `.github/actions/kernel-source-sync` already supports a release-backed cache
    for toolchains, so the same mechanism extends to these repositories.
 
+As of 2026-12-19, `kernel-source-sync` no longer depends on the blocked
+`/-/archive/` route: for `git.codelinaro.org` it first pulls the same pinned
+commit through the GitLab API archive endpoint
+(`/api/v4/projects/<encoded-path>/repository/archive.tar.gz?sha=<rev>`, which
+returns 200), and if that also refuses, falls back to a shallow `git fetch`
+over Codelinaro's smart HTTP endpoint and extracts the commit with `git
+archive`. CI run
+[`50470897332`](https://github.com/Hipuu/OnePlus13-KernelBuilder/actions/runs/50470897332)
+failed before either fallback existed.
+
 ### SUSFS v2.3.0/v2.4.0 are KSU-only — KSUN stays on v2.2.0
 
 SUSFS v2.4.0's KernelSU half does **not** fit KernelSU-Next, despite

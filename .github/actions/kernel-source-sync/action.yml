@@ -82,6 +82,30 @@ runs:
 
         print("::group::Download Manifest Archives")
 
+        def git_shallow_extract(name, path, rev, shm_workspace):
+            """Fetch a pinned commit over git smart HTTP and extract it.
+
+            git.codelinaro.org returns 403 for /-/archive/<sha>.tar.gz (see
+            README) but still serves the same repositories over git smart
+            HTTP. A shallow fetch of the pinned commit is therefore a reliable
+            last-resort fallback when both the API and archive paths refuse us.
+            """
+            repo_url = f"https://git.codelinaro.org/clo/la/{name}.git"
+            repo_dir = os.path.join(shm_workspace, "gitclone")
+            archive = os.path.join(shm_workspace, "git.tar")
+            cmds = [
+                f"git init -q '{repo_dir}'",
+                f"git -C '{repo_dir}' remote add origin '{repo_url}'",
+                f"GIT_TERMINAL_PROMPT=0 git -C '{repo_dir}' fetch --depth 1 origin '{rev}'",
+                f"git -C '{repo_dir}' archive --format=tar -o '{archive}' FETCH_HEAD",
+                # git archive has no top-level directory (unlike the /-/archive
+                # tarballs), so do not pass --strip-components here.
+                f"tar -xf '{archive}' -C '{path}' --no-same-owner",
+            ]
+            for cmd in cmds:
+                if DEBUG: print(f"  [GIT] {cmd}")
+                subprocess.run(cmd, shell=True, check=True)
+
         def sync_project(task):
             name, path, url, strip, rev = task
             if path not in ["./", "."]:
@@ -165,17 +189,56 @@ runs:
                     else:
                         direct_file = f"dynamic_file.tar.gz"
                         archive_path = os.path.join(shm_workspace, direct_file)
-                        aria_cmd = f"aria2c -x16 -s16 -k1M -j16 --allow-overwrite=true --retry-wait=5 --max-tries=10 -d {shm_workspace} -o {direct_file} {aria_quiet_flags} {aria2_headers} '{url}'"
                         if DEBUG: print(f"  [DIRECT] Fetching: {url}")
-                        try:
-                            subprocess.run(aria_cmd, shell=True, check=True, capture_output=not DEBUG)
-                        except subprocess.CalledProcessError:
+                        # git.codelinaro.org blocks /-/archive/<sha>.tar.gz with
+                        # HTTP 403 (README, Known issues). Its GitLab API archive
+                        # endpoint serves the same pinned commit tar.gz with a
+                        # single top-level directory, so try that first.
+                        candidates = [url]
+                        if "git.codelinaro.org" in url:
+                            name_part = url.split("/-/archive/")[0].split("git.codelinaro.org/")[-1]
+                            project = name_part.replace("/", "%2F")
+                            candidates.insert(0, f"https://git.codelinaro.org/api/v4/projects/{project}/repository/archive.tar.gz?sha={rev}")
+
+                        fetched = False
+                        last_err = None
+                        for candidate in candidates:
+                            if DEBUG: print(f"  [DIRECT] Trying: {candidate}")
+                            if os.path.exists(archive_path):
+                                os.remove(archive_path)
+                            aria_cmd = f"aria2c -x16 -s16 -k1M -j16 --allow-overwrite=true --retry-wait=5 --max-tries=10 -d {shm_workspace} -o {direct_file} {aria_quiet_flags} {aria2_headers} '{candidate}'"
+                            try:
+                                subprocess.run(aria_cmd, shell=True, check=True, capture_output=not DEBUG)
+                                fetched = True
+                                break
+                            except subprocess.CalledProcessError as e:
+                                last_err = e
                             # Parallel range requests get refused (exit 3) once
                             # Codelinaro throttles. A single-stream curl usually
                             # still succeeds, so try it before burning a retry.
                             print(f"  [FALLBACK] aria2c failed for {name}; retrying with curl")
-                            curl_cmd = f"curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 {curl_headers} -o {archive_path} '{url}'"
-                            subprocess.run(curl_cmd, shell=True, check=True, capture_output=not DEBUG)
+                            # Do not retry-forever on an HTTP 403: codelinaro's
+                            # archive endpoint answers 403, and --retry-all-errors
+                            # makes curl sleep/retry it five times per attempt.
+                            retry_flags = "--retry 5 --connect-timeout 30"
+                            if "git.codelinaro.org" not in candidate:
+                                retry_flags = "--retry 5 --retry-all-errors --connect-timeout 30"
+                            curl_cmd = f"curl -fsSL {retry_flags} {curl_headers} -o {archive_path} '{candidate}'"
+                            try:
+                                subprocess.run(curl_cmd, shell=True, check=True, capture_output=not DEBUG)
+                                fetched = True
+                                break
+                            except subprocess.CalledProcessError as e:
+                                last_err = e
+
+                        if not fetched:
+                            if "git.codelinaro.org" not in url:
+                                raise last_err
+                            print(f"  [FALLBACK] Codelinaro API/archive refused {name}; fetching via git smart HTTP")
+                            git_shallow_extract(name, path, rev, shm_workspace)
+                            duration = time.time() - start_time
+                            print(f"Synced {name} successfully via git! ({duration:.2f}s)")
+                            return True
                         extract_cmd = f"tar -I 'pigz -p {NPROC} -b 256' -x --record-size=1M -f {archive_path} -C {path} {strip}"
                         subprocess.run(extract_cmd, shell=True, check=True)
 
