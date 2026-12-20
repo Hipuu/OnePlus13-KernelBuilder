@@ -3913,16 +3913,12 @@ runs:
         # and kconfig discards the line before the merge even runs.
         assert_config "CONFIG_DEFAULT_FQ=y"
         assert_config "CONFIG_SCHED_CLUSTER=y"
-        # Battery opt-ins: same vendor-fragment-drop risk as above, plus the
-        # resolved CMDLINE must carry the opted-in tokens. Match the token
-        # anywhere inside the string: with both knobs on, `extra` is
-        # "audit=0 rcupdate.rcu_normal_after_boot=1", so an anchored
-        # ' audit=0"' form only matches when audit_off is the last token and
-        # would report a false failure whenever battery_save is also on.
+        # Battery opt-ins: same vendor-fragment-drop risk as above. WQ
+        # power-efficiency is the only battery_save config; the CMDLINE token
+        # (audit=0) belongs to the separate audit_off knob. Match the token
+        # anywhere inside the string rather than anchoring it to the end.
         if [ "$OP_BATTERY_SAVE" = "true" ]; then
           assert_config "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y"
-          grep -q 'CONFIG_CMDLINE="[^"]*rcupdate\.rcu_normal_after_boot=1[^"]*"' "$DOTCONFIG" \
-            || { echo "::error::Expected rcupdate.rcu_normal_after_boot=1 in resolved CONFIG_CMDLINE"; FAILED=1; }
         fi
         if [ "$OP_AUDIT_OFF" = "true" ]; then
           grep -q 'CONFIG_CMDLINE="[^"]*audit=0[^"]*"' "$DOTCONFIG" \
