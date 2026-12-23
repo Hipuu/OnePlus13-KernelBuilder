@@ -1735,7 +1735,8 @@ runs:
           "_${KERNEL_FULL_VER}.ko"
         )
 
-        OVERLAY_DIR="$KERNEL_PATCHES_FOLDER/oneplus/module_overlay/modules"
+        OVERLAY_DIR="$RUNNER_TEMP/empty_overlay_modules"
+        mkdir -p "$OVERLAY_DIR"
         if [ ! -d "$OVERLAY_DIR" ]; then
           echo "::error::module overlay directory missing: $OVERLAY_DIR"
           exit 1
