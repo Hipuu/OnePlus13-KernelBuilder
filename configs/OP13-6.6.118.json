@@ -30,7 +30,7 @@
   "rtw88_commit": "a56bcd26e770257612a0803249cbd4095fc6feca",
   "rust_build": false,
   "rust_compiler": "",
-  "sdp900ma": true,
+  "sdp900ma": false,
   "soc": "sun",
   "susfs": true,
   "ttl": true,
