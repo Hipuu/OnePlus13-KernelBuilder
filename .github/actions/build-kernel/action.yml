@@ -2968,6 +2968,9 @@ runs:
         if [ "$OP_AUDIT_OFF" = "true" ]; then
           extra="$extra audit=0"
         fi
+        if [ "$OP_BATTERY_SAVE" = "true" ]; then
+          extra="$extra rcupdate.rcu_normal_after_boot=1"
+        fi
         # Replace the base defconfig's CMDLINE rather than appending a second
         # line for it. Last-assignment-wins does pick the appended value on the
         # plain `make` path, but that path only warns -- and DDK escalates any
@@ -3123,6 +3126,15 @@ runs:
         for mod in "${ADDR[@]}"; do
           [[ -n "$mod" ]] && modules+=("$mod")
         done
+
+        if [ "${OP_BATTERY_SAVE:-false}" = "true" ]; then
+          if [[ ! " ${modules[*]} " =~ " qcom_cpuss_sleep_stats " ]]; then
+            modules+=("qcom_cpuss_sleep_stats")
+          fi
+          if [[ ! " ${modules[*]} " =~ " qcom_cpuss_sleep_stats_v4 " ]]; then
+            modules+=("qcom_cpuss_sleep_stats_v4")
+          fi
+        fi
 
         if [ "$OP_BBR" = "true" ] || [ "$OP_BBR3" = "true" ]; then
           if [[ ! " ${modules[*]} " =~ " oplus_network_tuning " ]]; then
