@@ -1371,7 +1371,7 @@ runs:
         # susfs_def.h (verified: present at the KSU pin f98f0822, absent from
         # the v2.2.0 KSUN pin be7b7ef4). Gate on the helper, not the SUSFS
         # version string, so a future KSUN bump that ships the helper flips on.
-        if grep -q 'susfs_is_current_app_uid' "$COMMON_KERNEL_FOLDER/include/linux/susfs_def.h"; then
+        if false && grep -q 'susfs_is_current_app_uid' "$COMMON_KERNEL_FOLDER/include/linux/susfs_def.h"; then
           echo "Applying hide_adb_jdwp_sockets.patch (susfs_def.h provides susfs_is_current_app_uid)"
           if ! patch -p1 --forward --batch < "$KERNEL_PATCHES_FOLDER/common/hide_adb_jdwp_sockets.patch"; then
             echo "::error::hide_adb_jdwp_sockets.patch failed to apply; SUSFS hiding of ADB/JDWP sockets not active"
