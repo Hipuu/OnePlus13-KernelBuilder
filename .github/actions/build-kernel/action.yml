@@ -1735,7 +1735,15 @@ runs:
           "_${KERNEL_FULL_VER}.ko"
         )
 
-        OVERLAY_DIR="$KERNEL_PATCHES_FOLDER/oneplus/module_overlay/modules"
+        # Prebuilt module overlay is disabled on this builder. WildKernels
+        # kernel_patches main added qcom-scm_*.ko on 2026-12-14; embedding it
+        # makes load_module() replace the device's stock qcom-scm module at
+        # boot, which hangs the DDK-built 6.6.118 kernel at the OnePlus logo
+        # (verified on device: same build without the overlay boots). Keep
+        # the kernel-side overlay framework; an empty modules directory leaves
+        # it inert without carrying an unverified prebuilt vendor module.
+        OVERLAY_DIR="$RUNNER_TEMP/module_overlay_disabled"
+        mkdir -p "$OVERLAY_DIR"
         if [ ! -d "$OVERLAY_DIR" ]; then
           echo "::error::module overlay directory missing: $OVERLAY_DIR"
           exit 1
