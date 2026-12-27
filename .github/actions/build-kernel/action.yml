@@ -2330,6 +2330,9 @@ runs:
         CONFIG_IP_NF_TARGET_REJECT=y
         CONFIG_IP6_NF_TARGET_REJECT=y
         CONFIG_USER_NS=y
+        # Droidspaces --cpus / --pids-limit require these cgroup controllers.
+        CONFIG_CFS_BANDWIDTH=y
+        CONFIG_CGROUP_PIDS=y
         EOF
         # MACVLAN backs Droidspaces' macvlan container networking (upstream
         # a9e03004). Strip any prior line before appending: a negation plus a
