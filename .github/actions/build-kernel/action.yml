@@ -2331,8 +2331,7 @@ runs:
         CONFIG_IP6_NF_TARGET_REJECT=y
         CONFIG_USER_NS=y
         # Droidspaces --cpus / --pids-limit require these cgroup controllers.
-        # They are enabled KMI-neutrally; see files/droidspaces_kmi.py and
-        # the CGROUP_NET_PRIO swap below.
+        # They are enabled KMI-neutrally; see files/droidspaces_kmi.py.
         CONFIG_CFS_BANDWIDTH=y
         CONFIG_CGROUP_PIDS=y
         EOF
@@ -2342,18 +2341,16 @@ runs:
         DS_DEFCONFIG="$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig"
         sed -i -e '/^# CONFIG_MACVLAN is not set$/d' -e '/^CONFIG_MACVLAN=/d' "$DS_DEFCONFIG"
         echo "CONFIG_MACVLAN=y" >> "$DS_DEFCONFIG"
-        # Keep CGROUP_SUBSYS_COUNT at 7 while enabling CGROUP_PIDS: drop the
-        # unused legacy net_prio controller so pids takes its enum slot. This
-        # preserves struct css_set/cgroup sizes and genksyms CRCs for stock
-        # vendor modules (sched-walt, oplus_chg_v2, ...) under MODVERSIONS.
-        sed -i -e '/^# CONFIG_CGROUP_NET_PRIO is not set$/d' -e '/^CONFIG_CGROUP_NET_PRIO=/d' "$DS_DEFCONFIG"
-        echo "# CONFIG_CGROUP_NET_PRIO is not set" >> "$DS_DEFCONFIG"
         # Keep the whole cgroup/CFS bandwidth ABI neutral for vendor modules:
-        # out-of-line per-cfs_rq state, moved task_group field, tail-appended
-        # rq fields, and __GENKSYMS__ guards matching the stock defconfig.
+        # pids shares net_prio's cgroup slot in cgroup_subsys.h (so
+        # CGROUP_SUBSYS_COUNT and net_device/sock_cgroup_data layouts stay
+        # stock), out-of-line per-cfs_rq state and moved task_group/rq fields
+        # keep CFS bandwidth layout-neutral, and __GENKSYMS__ guards hide the
+        # CFS struct additions from MODVERSIONS CRC generation.
         python3 "$GITHUB_ACTION_PATH/files/droidspaces_kmi.py" "$COMMON_KERNEL_FOLDER"
         grep -q 'struct cfs_bw_state' "$COMMON_KERNEL_FOLDER/kernel/sched/sched.h"
-        grep -q 'defined(__GENKSYMS__)' "$COMMON_KERNEL_FOLDER/include/linux/cgroup_subsys.h"
+        grep -q 'KMI-neutral cgroup controller slot' "$COMMON_KERNEL_FOLDER/include/linux/cgroup_subsys.h"
+        grep -q 'net_prio_cgrp_id pids_cgrp_id' "$COMMON_KERNEL_FOLDER/include/net/netprio_cgroup.h"
 
         if [ "${{ env.OP_RUST_BUILD }}" = "true" ]; then
           echo "Add IPC NS missing symbols for rust binder"
@@ -3961,7 +3958,7 @@ runs:
           assert_config "CONFIG_CFS_BANDWIDTH=y"
           assert_config "CONFIG_CGROUP_PIDS=y"
           assert_config "CONFIG_FAIR_GROUP_SCHED=y"
-          assert_config "# CONFIG_CGROUP_NET_PRIO is not set"
+          assert_config "CONFIG_CGROUP_NET_PRIO=y"
         fi
         if [ "$OP_WIRELESS_MODULES" = "true" ] && [ "$OP_DDK" != "true" ]; then
           assert_config "CONFIG_CFG80211=m"

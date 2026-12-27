@@ -8,11 +8,15 @@
 # the module-visible ABI identical to the stock config while enabling the
 # controllers for Droidspaces:
 #
-#   * CGROUP_PIDS adds an eighth cgroup subsystem. Disable the unused legacy
-#     net_prio subsystem in the same config and present the stock (net_prio,
-#     no pids) subsystem list to genksyms; CGROUP_SUBSYS_COUNT and all public
-#     struct offsets stay unchanged. Actual builds see pids in net_prio's
-#     slot, with identical count/layout.
+#   * CGROUP_PIDS normally adds an eighth cgroup subsystem, growing
+#     CGROUP_SUBSYS_COUNT and the public css_set/cgroup arrays. Let pids take
+#     net_prio's cgroup_subsys slot in include/linux/cgroup_subsys.h instead:
+#     CGROUP_SUBSYS_COUNT stays 7 and all public cgroup struct layouts stay
+#     stock. Keep CONFIG_CGROUP_NET_PRIO=y as well, because its config guards
+#     define fields in struct net_device and struct sock_cgroup_data; disabling
+#     it would shift network-module genksyms CRCs. net_prio simply is not
+#     registered; its header inline resolves net_prio_cgrp_id to the shared
+#     slot.
 #   * CFS_BANDWIDTH grows struct cfs_rq (embedded in struct rq), struct
 #     cfs_bandwidth (embedded in task_group) and struct rq. Keep every old
 #     offset by moving the per-cfs_rq fields into an out-of-line
@@ -51,27 +55,53 @@ def replace_once(text, old, new, label):
 
 
 # ---------------------------------------------------------------------------
-# 1. include/linux/cgroup_subsys.h: keep stock enum/CGROUP_SUBSYS_COUNT from
-#    genksyms' point of view while compiling pids into the net_prio slot.
+# 1. include/linux/cgroup_subsys.h: pids occupies net_prio's slot so
+#    CGROUP_SUBSYS_COUNT stays 7 and all public cgroup struct offsets stay
+#    identical to stock. Also patch netprio_cgroup.h so the net_prio inline
+#    helper compiles against the shared slot (net_prio is not registered).
 # ---------------------------------------------------------------------------
 cgroup_path = "include/linux/cgroup_subsys.h"
 cgroup = read(cgroup_path)
+slot_marker = "KMI-neutral cgroup controller slot"
 old_netprio = """#if IS_ENABLED(CONFIG_CGROUP_NET_PRIO)
 SUBSYS(net_prio)
 #endif"""
-new_netprio = """#if defined(__GENKSYMS__) || IS_ENABLED(CONFIG_CGROUP_NET_PRIO)
+new_netprio = """/*
+ * KMI-neutral cgroup controller slot: pids takes net_prio's 7th-subsystem
+ * slot so CGROUP_SUBSYS_COUNT stays 7 and all public cgroup struct layouts
+ * (css_set, cgroup, cgroup_root) remain ABI-identical to stock. pids is the
+ * controller Droidspaces --pids-limit needs; CONFIG_CGROUP_NET_PRIO stays
+ * enabled so net_device/sock_cgroup_data layouts remain stock too.
+ */
+#if IS_ENABLED(CONFIG_CGROUP_PIDS)
+SUBSYS(pids)
+#elif IS_ENABLED(CONFIG_CGROUP_NET_PRIO)
 SUBSYS(net_prio)
 #endif"""
 old_pids = """#if IS_ENABLED(CONFIG_CGROUP_PIDS)
 SUBSYS(pids)
 #endif"""
-new_pids = """#if IS_ENABLED(CONFIG_CGROUP_PIDS) && !defined(__GENKSYMS__)
-SUBSYS(pids)
-#endif"""
-if new_netprio not in cgroup:
-    cgroup = replace_once(cgroup, old_netprio, new_netprio, "cgroup_subsys.h net_prio")
-if new_pids not in cgroup:
-    cgroup = replace_once(cgroup, old_pids, new_pids, "cgroup_subsys.h pids")
+if slot_marker not in cgroup:
+    # Remove the original pids entry first so the net_prio replacement is the
+    # only SUBSYS(pids) occurrence left.
+    cgroup = replace_once(cgroup, old_pids + "\n", "", "cgroup_subsys.h original pids entry")
+    cgroup = replace_once(cgroup, old_netprio, new_netprio, "cgroup_subsys.h net_prio slot")
+
+netprio_path = "include/net/netprio_cgroup.h"
+netprio_h = read(netprio_path)
+netprio_anchor = "#if IS_ENABLED(CONFIG_CGROUP_NET_PRIO)\nstruct netprio_map {"
+if "#define net_prio_cgrp_id pids_cgrp_id" not in netprio_h:
+    netprio_h = replace_once(
+        netprio_h,
+        netprio_anchor,
+        "#if IS_ENABLED(CONFIG_CGROUP_NET_PRIO)\n"
+        "#if defined(CONFIG_CGROUP_PIDS)\n"
+        "/* pids shares net_prio's cgroup_subsys slot (KMI-neutral). */\n"
+        "#define net_prio_cgrp_id pids_cgrp_id\n"
+        "#endif\n"
+        "struct netprio_map {",
+        "netprio_cgroup.h id alias",
+    )
 
 # ---------------------------------------------------------------------------
 # 2. kernel/sched/sched.h and scheduler sources: out-of-line CFS bandwidth.
@@ -322,6 +352,7 @@ for path in ["kernel/sched/fair.c", "kernel/sched/core.c", "kernel/sched/debug.c
     patched_c[path] = text
 
 write(cgroup_path, cgroup)
+write(netprio_path, netprio_h)
 write(sched_path, sched)
 for path, text in patched_c.items():
     write(path, text)
