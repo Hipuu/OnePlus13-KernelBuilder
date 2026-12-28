@@ -30,6 +30,9 @@ A GitHub Actions CI/CD pipeline that builds a custom, feature-packed kernel for 
 > 1. Flash the **AK3 ZIP** with [KernelFlasher](https://github.com/fatalcoder524/KernelFlasher/releases/latest) or TWRP.
 > 2. Reboot. That is the whole kernel install — the AnyKernel3 package carries `Image` and patches the boot image in place.
 > 3. *(Optional, NetHunter)* Unzip `kernel_modules_*.zip` to internal storage and load a driver with `nethunter-wifi.sh`. See [Wireless modules](#wireless-modules).
+
+> [!NOTE]
+> On ADIOS-enabled builds, flashing the AK3 ZIP also installs `/data/adb/boot-completed.d/force-adios.sh` (mode 755) automatically. OnePlus init scripts force `bfq` at boot, so this helper waits for boot to complete and restores `adios` on the block queues. If the flash runs without writable `/data`, the ZIP copies `force-adios.sh` to `/sdcard/force-adios.sh` for manual placement.
 >
 > **Verify the flash** with `/proc/version`, **not** `uname -r` — SUSFS rewrites the `uname` release string, so `uname -r` reports a plausible stock value that matches no partition on the device. It is not a sign the flash failed.
 

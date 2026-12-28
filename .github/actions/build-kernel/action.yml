@@ -5001,6 +5001,42 @@ runs:
         sed -i 's/do.check_boot_version=.*/do.check_boot_version=1/' anykernel.sh
         grep -q "^do.check_boot_version=1" anykernel.sh || { echo "::error::check_boot_version sed did not apply"; exit 1; }
 
+        if [ "${OP_ADIOS:-false}" = "true" ]; then
+          # OnePlus init.rc scripts force bfq during boot instead of leaving
+          # the kernel's ADIOS default alone. Ship a boot-completed helper in
+          # the AK3 zip and install it during flash so the next boot restores
+          # ADIOS automatically (no manual /data/adb setup required).
+          cp "$GITHUB_ACTION_PATH/files/adios/force-adios.sh" "$AK3_FOLDER/force-adios.sh"
+          chmod 755 "$AK3_FOLDER/force-adios.sh"
+          cat >> anykernel.sh <<'AK3_ADIOS_EOF'
+
+        # --- OnePlus13-KernelBuilder: restore ADIOS after vendor init sets bfq ---
+        if [ -f "$AKHOME/force-adios.sh" ]; then
+            adios_installed=false
+            if grep -qE ' /data(/| )' /proc/mounts 2>/dev/null; then
+                if mkdir -p /data/adb/boot-completed.d 2>/dev/null && \
+                   cp -f "$AKHOME/force-adios.sh" /data/adb/boot-completed.d/force-adios.sh 2>/dev/null && \
+                   chmod 755 /data/adb/boot-completed.d/force-adios.sh 2>/dev/null; then
+                    adios_installed=true
+                    ui_print " " "  -> ADIOS boot helper installed: /data/adb/boot-completed.d/force-adios.sh"
+                fi
+            fi
+            if [ "$adios_installed" != true ]; then
+                if [ -d /sdcard ] && cp -f "$AKHOME/force-adios.sh" /sdcard/force-adios.sh 2>/dev/null; then
+                    chmod 755 /sdcard/force-adios.sh 2>/dev/null
+                    ui_print " " "  -> Warning: /data/adb not writable; copied force-adios.sh to /sdcard/force-adios.sh"
+                else
+                    ui_print " " "  -> Warning: /data/adb not writable; install force-adios.sh under /data/adb/boot-completed.d/ (chmod 755)"
+                fi
+            fi
+        fi
+        true
+        AK3_ADIOS_EOF
+          test -f "$AK3_FOLDER/force-adios.sh"
+          grep -q 'boot-completed.d/force-adios.sh' anykernel.sh || { echo "::error::ADIOS boot helper install hook missing from anykernel.sh"; exit 1; }
+          echo "✅ ADIOS boot helper staged in AnyKernel3"
+        fi
+
         case "$OP_BRANCH" in
           wild/sm8850|wild/sm8845)
             echo "Applying BBG efisp abl whitelist control patch"
