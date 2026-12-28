@@ -37,5 +37,8 @@
   "uname": "OP-WILD",
   "unicode": true,
   "wireless_modules": true,
-  "zyc_compiler": "https://github.com/ZyCromerZ/Clang/releases/download/19.0.0git-20240723-release/Clang-19.0.0git-20240723.tar.gz"
+  "zyc_compiler": "https://github.com/ZyCromerZ/Clang/releases/download/19.0.0git-20240723-release/Clang-19.0.0git-20240723.tar.gz",
+  "adios": true,
+  "plc": false,
+  "usbadb_gate": true
 }
