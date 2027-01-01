@@ -32,7 +32,7 @@ A GitHub Actions CI/CD pipeline that builds a custom, feature-packed kernel for 
 > 3. *(Optional, NetHunter)* Unzip `kernel_modules_*.zip` to internal storage and load a driver with `nethunter-wifi.sh`. See [Wireless modules](#wireless-modules).
 
 > [!NOTE]
-> On ADIOS-enabled builds, flashing the AK3 ZIP also installs `/data/adb/boot-completed.d/force-adios.sh` (mode 755) automatically. OnePlus init scripts force `bfq` at boot, so this helper waits for boot to complete and restores `adios` on the block queues. If the flash runs without writable `/data`, the ZIP copies `force-adios.sh` to `/sdcard/force-adios.sh` for manual placement.
+> On ADIOS-enabled builds, `wild-boot-tweaks` injects one-shot `write /sys/block/sd*/queue/scheduler adios` lines into `KERNEL_SU_RC`, so init re-applies `adios` at `sys.boot_completed=1` after OnePlus's boot-time `bfq` override. The optimisation step similarly injects `write ... scaling_governor schedutil` lines. The AK3 ZIP also installs `/data/adb/boot-completed.d/force-adios.sh` (mode 755) as a second pass; if the flash runs without writable `/data`, it copies the script to `/sdcard/force-adios.sh` for manual placement.
 >
 > **Verify the flash** with `/proc/version`, **not** `uname -r` — SUSFS rewrites the `uname` release string, so `uname -r` reports a plausible stock value that matches no partition on the device. It is not a sign the flash failed.
 
@@ -42,7 +42,7 @@ A GitHub Actions CI/CD pipeline that builds a custom, feature-packed kernel for 
 > ## Features
 >
 > - 🔐 **Root** — KernelSU-Next (default) or KernelSU, resolved to a concrete commit SHA before building.
-> - 🥷 **SUSFS** — root hiding (path/mount/kstat spoofing), optional, default on. Includes ADB/JDWP socket hiding (`/dev/socket/adbd` + `@jdwp-control` become invisible to apps) on the v2.4.0 patch set, mirroring upstream PR #306.
+> - 🥷 **SUSFS** — root hiding (path/mount/kstat spoofing), optional, default on.
 > - 🔌 **Faster SDP charging** — 900 mA instead of 500 mA on USB data ports (plugging into a PC no longer trickle-charges). On by default; toggle with `sdp900ma` in `configs/*.json`.
 > - 🛡️ **BBG (Baseband Guard)** — LSM-based protection for critical device partitions.
 > - 🐉 **NetHunter** — inline configs (Bluetooth, SDR/AirSpy/HackRF, CAN, USB-serial) **plus** external Wi-Fi drivers (`ath9k_htc`/AR9271, `ath10k_usb`, `carl9170`, `rtl8187`, `rtl8xxxu`, `rtw88`, `rt2x00`, `zd1211rw`, `p54`, `mt76`) as loadable modules.
@@ -326,29 +326,16 @@ the `VMA_PAD_START` fallback, and `fs/namespace.c` (#1) by the
 
 This is source-level validation only. Nothing here was compiled.
 
-### ADB/JDWP socket hiding and the priority UID filter
+### Priority UID filter
 
-Two SUSFS-adjacent features mirror upstream WildKernels main
-([PR #306](https://github.com/WildKernels/OnePlus_KernelSU_SUSFS/pull/306),
-commit `eb04f8cad`):
-
-- **`hide_adb_jdwp_sockets.patch`** (applied after the main SUSFS patch) hides
-  `/dev/socket/adbd` and the `@jdwp-control` abstract socket from app UIDs —
-  `readdir`/`stat`/`connect`/`bind`/`/proc/net/unix` all return ENOENT/EACCES
-  for non-root callers, so apps cannot detect an active ADB or Java-debug
-  session. adbd itself is unaffected. The patch is self-contained (it defines
-  `SUSFS_FILLDIR_SKIP` in its own `susfs_def.h` hunk) but calls
-  `susfs_is_current_app_uid()`, which only exists in the v2.4.0-era patch set.
-  The action greps the patched `susfs_def.h` for the helper and applies the
-  patch only when present — so **KSU builds get it, KSUN builds (v2.2.0 pin,
-  no helper) skip it** until that pin carries the symbol.
 - **`CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y`** enables SUSFS's user-defined
-  UID priority filtering for `getpriority`/`setpriority`/`ioprio_*`. Same
-  gating problem, same solution: the Kconfig entry is only written when
-  `kernel/Kconfig` in the patched tree declares the symbol.
+  UID priority filtering for `getpriority`/`setpriority`/`ioprio_*`. The
+  Kconfig entry is only written when `kernel/Kconfig` in the patched tree
+  declares the symbol; the action logs which branch it took.
 
-Both gates log which branch they took, so a green build that skipped one is
-visible in the log rather than silent.
+> Upstream removed `hide_adb_jdwp_sockets.patch` (commit `5d82555`): `usbadb_gate`
+> already disables ADB when no PC is attached, and the socket patches caused
+> recovery boot failures on some OOS 16/COS 17 devices.
 
 To move the pins, change all four values together and re-run a build; the
 `Resolve SUSFS ref` / `Resolve KernelSU ref` steps turn any unresolvable ref

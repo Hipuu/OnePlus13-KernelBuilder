@@ -44,12 +44,14 @@ runs:
         import time
         import glob
         import hashlib
+        import tempfile
         import threading
         from concurrent.futures import ThreadPoolExecutor
         import requests
 
         MAX_WORKERS = (os.cpu_count() or 2) * 4
         NPROC = int(subprocess.check_output("nproc", shell=True).strip())
+        STAGING_PARENT = os.environ.get("RUNNER_TEMP") or None
         # git.codelinaro.org truncates large archives and then refuses the
         # follow-up requests (aria2c exit 3) when it is hit with many
         # concurrent archive downloads -- the same anti-bot behaviour the
@@ -114,13 +116,11 @@ runs:
             start_time = time.time()
             MAX_ATTEMPTS = 3
             for attempt in range(1, MAX_ATTEMPTS + 1):
-                # hash() is salted per process and can collide across names;
-                # a collision means two parallel threads share (and rmtree)
-                # the same workspace. md5 is deterministic and stable.
-                shm_workspace = f"/dev/shm/sync_{hashlib.md5(name.encode()).hexdigest()[:12]}"
-                if os.path.exists(shm_workspace):
-                    shutil.rmtree(shm_workspace, ignore_errors=True)
-                os.makedirs(shm_workspace, exist_ok=True)
+                # Stage on disk under $RUNNER_TEMP (falling back to the
+                # default temp dir), not /dev/shm: /dev/shm is a small tmpfs
+                # and parallel multi-GB archives can exhaust it with ENOSPC.
+                # mkdtemp guarantees a unique workspace per attempt.
+                shm_workspace = tempfile.mkdtemp(prefix="sync-", dir=STAGING_PARENT)
 
                 print(f"Syncing: {name} -> {path}")
                 print(f"  [PENDING] {name}")

@@ -346,9 +346,7 @@ jobs:
           mkdir -p "$CACHE_DIR"
           {
             echo "CCACHE_DIR=$CACHE_DIR"
-            echo "CCACHE_LOGFILE=$GITHUB_WORKSPACE/ccache.log"
             echo "CCACHE_MAXSIZE=12G"
-            echo "CCACHE_COMPILERCHECK=content"
             echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
             echo "CCACHE_NOHASHDIR=true"
             echo "CCACHE_COMPRESSION=true"
@@ -359,6 +357,11 @@ jobs:
             echo "CCACHE_IS_KERNEL_COMPILING=true"
             echo "CCACHE_UMASK=002"
             echo "CCACHE_SLOPPINESS=file_macro,time_macros,include_file_mtime,include_file_ctime,pch_defines,system_headers,locale"
+            # CCACHE_LOGFILE is only set for debug builds: it makes ccache
+            # write a per-invocation log (tens of MB for a kernel build).
+            if [ "${{ inputs.debug }}" = "true" ]; then
+              echo "CCACHE_LOGFILE=$GITHUB_WORKSPACE/ccache.log"
+            fi
           } >> "$GITHUB_ENV"
 
       - name: Prepare configuration
@@ -667,10 +670,12 @@ jobs:
         id: manager
         if: ${{ inputs.release_type != 'none' }}
         continue-on-error: true
-        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@f3dc3e69c6a9f734ddf800224bb7396af3f3771d
+        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@14d7b868c21523a6bbb87efc0fae481c2fc7ae48
         with:
           ksu-type: ${{ inputs.ksu_variant == 'KSUN' && 'ksun' || 'ksu' }}
           dist-dir: release-files
+          simplified-file-name: false
+          fallback-to-latest: false
           commit-hash: ${{ needs.build.outputs.ksu_resolved_hash }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
